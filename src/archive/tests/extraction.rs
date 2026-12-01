@@ -997,13 +997,17 @@ fn rejects_escaping_seven_zip_paths() {
     let root = temp_path("7z-slip");
     fs::create_dir_all(&root).unwrap();
     let archive_path = root.join("sample.7z");
-    write_seven_zip(&archive_path, &[("../evil.txt", Some(b"bad"))]);
+    write_seven_zip(
+        &archive_path,
+        &[("../evil.txt", Some(b"bad")), ("later-dir", None)],
+    );
 
     let plan = plan_extract(&archive_path).unwrap();
     let err = extract_archive_with_password(&plan, None, |_| {}, || false).unwrap_err();
 
     assert!(err.to_string().contains("escapes the destination"));
     assert!(!root.join("evil.txt").exists());
+    assert!(!plan.dest_dir.join("later-dir").exists());
     let _ = fs::remove_dir_all(root);
 }
 

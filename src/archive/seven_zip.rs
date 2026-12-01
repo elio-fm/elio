@@ -12,7 +12,7 @@ use super::{
 };
 use anyhow::{Context, Result, anyhow};
 use sevenz_rust2::{
-    ArchiveEntry, ArchiveReader, ArchiveWriter, Error, Password,
+    ArchiveEntry, ArchiveReader, ArchiveWriter, EntryDecision, Error, Password,
     encoder_options::{AesEncoderOptions, Lzma2Options},
 };
 use std::{
@@ -243,22 +243,22 @@ where
         total: Some(total),
     });
     archive
-        .for_each_entries(|entry, reader| {
+        .for_each_entries_with_decision(|entry, reader| {
             if cancelled() {
-                return Ok(false);
+                return Ok(EntryDecision::Stop);
             }
             if let Err(error) =
                 extract_entry(plan, entry, reader, &mut symlinks, &mut skipped_links)
             {
                 extract_error = Some(error);
-                return Ok(false);
+                return Ok(EntryDecision::Stop);
             }
             completed += 1;
             progress(ExtractProgress {
                 completed,
                 total: Some(total),
             });
-            Ok(true)
+            Ok(EntryDecision::Continue)
         })
         .map_err(|error| map_error(error, password_provided))?;
 
