@@ -587,16 +587,17 @@ fn wide_browser_layout_uses_default_sidebar_width() {
     let entries = layout.file_browser.expect("entries should be visible");
     let preview = layout.preview.expect("preview should be visible");
 
-    assert_eq!(sidebar.width, 20);
+    assert_eq!(sidebar.width, 18);
     assert_eq!(sidebar.width + entries.width + preview.width, 140);
 }
 
 #[test]
 fn narrowing_horizontal_browser_layout_starts_shrinking_sidebar_early() {
     for (width, expected_sidebar_width) in [
-        (104, 20),
-        (100, 19),
+        (104, 18),
+        (100, 18),
         (96, 18),
+        (95, 17),
         (88, 16),
         (80, 14),
         (72, 12),
@@ -791,7 +792,7 @@ fn preview_toggle_hides_preview_without_collapsing_legacy_sidebar() {
     let entries = layout.file_browser.expect("entries should be visible");
 
     assert_eq!(layout.preview, None);
-    assert_eq!(sidebar.width, 19);
+    assert_eq!(sidebar.width, 18);
     assert_eq!(sidebar.width + entries.width, 100);
 }
 
@@ -1014,8 +1015,8 @@ fn sidebar_clamps_long_labels_when_width_is_tight() {
 
     let rendered = buffer_text(terminal.backend().buffer());
     assert!(
-        rendered.contains("Downloa…"),
-        "expected the narrow sidebar to clamp long labels, got: {rendered:?}"
+        rendered.contains("D Download…"),
+        "expected the narrow sidebar to use a one-cell icon gap and clamp long labels, got: {rendered:?}"
     );
 
     fs::remove_dir_all(root).expect("failed to remove temp root");
