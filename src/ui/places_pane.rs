@@ -13,6 +13,7 @@ use ratatui::{
 };
 
 const ICON_ONLY_SIDEBAR_WIDTH: u16 = 5;
+const ICON_LABEL_GAP: &str = " ";
 
 pub(super) fn render_places_pane(
     frame: &mut Frame<'_>,
@@ -69,7 +70,7 @@ pub(super) fn render_places_pane(
                 };
                 let title_width = row.width.saturating_sub(
                     1u16.saturating_add(helpers::display_width(item.icon.as_str()) as u16)
-                        .saturating_add(2),
+                        .saturating_add(ICON_LABEL_GAP.len() as u16),
                 ) as usize;
                 let mut spans = vec![
                     Span::styled(
@@ -85,7 +86,7 @@ pub(super) fn render_places_pane(
                 ];
                 if !icon_only {
                     spans.extend([
-                        Span::raw("  "),
+                        Span::raw(ICON_LABEL_GAP),
                         Span::styled(
                             helpers::clamp_label(&item.title, title_width),
                             Style::default()
