@@ -1,7 +1,6 @@
 use crate::app::App;
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
-use std::collections::HashSet;
 
 impl App {
     pub(crate) fn open_trash_prompt(&mut self) {
@@ -56,7 +55,7 @@ impl App {
     }
 
     pub(crate) fn confirm_trash(&mut self) -> Result<()> {
-        let overlay = match self.file_operations.take_trash_confirmation() {
+        let mut overlay = match self.file_operations.take_trash_confirmation() {
             crate::file_operations::TrashConfirmation::None => return Ok(()),
             crate::file_operations::TrashConfirmation::InProgress { permanent } => {
                 self.status = if permanent {
@@ -68,46 +67,30 @@ impl App {
             }
             crate::file_operations::TrashConfirmation::Targets(overlay) => overlay,
         };
-        self.file_browser.selected_paths.clear();
-        let target_paths = overlay
-            .targets
-            .iter()
-            .map(|target| target.path.clone())
-            .collect::<Vec<_>>();
-        let source_cwd = self.queue_directory_escape_for_paths(&target_paths)?;
-        let deleted_paths = overlay
-            .targets
-            .iter()
-            .map(|target| &target.path)
-            .collect::<HashSet<_>>();
-        let next_selection = self
-            .file_browser
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| !deleted_paths.contains(&entry.path))
-            .find(|(index, _)| *index >= self.file_browser.selected)
-            .or_else(|| {
-                self.file_browser
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .rfind(|(_, entry)| !deleted_paths.contains(&entry.path))
-            })
-            .map(|(_, entry)| entry.path.clone());
-        #[cfg(unix)]
-        if !overlay.permanent && crate::file_operations::likely_cross_device_trash(&overlay.targets)
-        {
-            self.status = "Copying to trash…".to_string();
+        let mut targets = Vec::with_capacity(overlay.targets.len());
+        for target in &mut overlay.targets {
+            match std::fs::symlink_metadata(&target.path) {
+                Ok(metadata) => {
+                    target.is_dir = metadata.file_type().is_dir();
+                    targets.push((target.path.clone(), None, target.is_dir));
+                }
+                Err(error) => {
+                    self.status =
+                        format!("Could not check {} before deletion: {error}", target.name);
+                    self.file_operations.restore_trash_overlay(overlay);
+                    return Ok(());
+                }
+            }
         }
-        let request = self.file_operations.start_trash(
-            overlay,
-            source_cwd,
-            next_selection,
-            self.duplicate_finder.session.is_some(),
-        );
-        self.job_scheduler.submit_trash(request);
-        Ok(())
+        self.begin_coordinated(
+            if overlay.permanent {
+                crate::coordination::protocol::OperationKind::PermanentDelete
+            } else {
+                crate::coordination::protocol::OperationKind::Trash
+            },
+            targets,
+            crate::app::PendingMutation::Trash(overlay),
+        )
     }
 
     pub(crate) fn handle_trash_key(&mut self, key: KeyEvent) -> Result<()> {

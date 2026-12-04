@@ -14,6 +14,47 @@ fn protocol_round_trips_non_utf8_paths() {
 }
 
 #[test]
+fn response_round_trips_native_trash_paths() {
+    let source = PathBuf::from(OsString::from_vec(b"/tmp/source\xff".to_vec()));
+    let destination = PathBuf::from(OsString::from_vec(b"/tmp/Trash/destination\xfe".to_vec()));
+    let uncertain = PathBuf::from(OsString::from_vec(b"/tmp/uncertain\xfd".to_vec()));
+    let response = Response {
+        completed: 1,
+        error: None,
+        warning: None,
+        committed: vec![TrashCommit {
+            source: source.clone(),
+            destination: Some(destination.clone()),
+            subtree: true,
+        }],
+        uncertain_roots: vec![uncertain.clone()],
+    };
+    let mut bytes = Vec::new();
+
+    write_response(&mut bytes, &response).unwrap();
+    let decoded = read_response(bytes.as_slice()).unwrap();
+
+    assert_eq!(
+        decoded.committed[0].source.as_os_str().as_bytes(),
+        source.as_os_str().as_bytes()
+    );
+    assert_eq!(
+        decoded.committed[0]
+            .destination
+            .as_deref()
+            .unwrap()
+            .as_os_str()
+            .as_bytes(),
+        destination.as_os_str().as_bytes()
+    );
+    assert!(decoded.committed[0].subtree);
+    assert_eq!(
+        decoded.uncertain_roots[0].as_os_str().as_bytes(),
+        uncertain.as_os_str().as_bytes()
+    );
+}
+
+#[test]
 fn protocol_rejects_oversized_frame() {
     let mut bytes = b"EU\x01".to_vec();
     bytes.push(2);
@@ -50,6 +91,8 @@ fn response_truncates_error_without_losing_completion() {
         completed: 7,
         error: Some("x".repeat(MAX_PATH_BYTES + 1)),
         warning: None,
+        committed: Vec::new(),
+        uncertain_roots: Vec::new(),
     };
     let mut bytes = Vec::new();
     write_response(&mut bytes, &response).unwrap();
@@ -65,6 +108,8 @@ fn response_round_trips_warning_separately_from_error() {
         completed: 2,
         error: None,
         warning: Some("restore metadata is unavailable".to_string()),
+        committed: Vec::new(),
+        uncertain_roots: Vec::new(),
     };
     let mut bytes = Vec::new();
 
@@ -85,6 +130,8 @@ fn response_rejects_error_and_warning_together_before_writing() {
         completed: 1,
         error: Some("failure".to_string()),
         warning: Some("warning".to_string()),
+        committed: Vec::new(),
+        uncertain_roots: Vec::new(),
     };
     let mut bytes = Vec::new();
 

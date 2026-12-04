@@ -37,6 +37,69 @@ fn normal_permanent_delete_keeps_existing_staging_root() {
 }
 
 #[test]
+fn changed_target_kind_aborts_permanent_delete() {
+    let root = make_tmp_dir("changed-delete-kind");
+    let path = root.join("target");
+    fs::create_dir(&path).unwrap();
+    let request = crate::file_operations::TrashRequest {
+        token: 1,
+        targets: vec![crate::file_operations::TrashTarget {
+            path: path.clone(),
+            name: "target".into(),
+            is_dir: false,
+        }],
+        permanent: true,
+    };
+    let (tx, _rx) = mpsc::channel();
+
+    let result = run_permanent_delete(&request, &tx, &AtomicBool::new(false), &AtomicU64::new(0));
+
+    assert!(result.committed.is_empty());
+    assert_eq!(result.errors.len(), 1);
+    assert!(path.is_dir());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn trash_commit_subtree_does_not_follow_directory_symlinks() {
+    let root = make_tmp_dir("subtree-no-follow");
+    let directory = root.join("directory");
+    let link = root.join("link");
+    fs::create_dir(&directory).unwrap();
+    std::os::unix::fs::symlink(&directory, &link).unwrap();
+
+    let commits = trash_commits(&[link.as_path()]);
+
+    assert!(!commits[0].subtree);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn changed_target_kind_aborts_os_trash() {
+    let root = make_tmp_dir("changed-trash-kind");
+    let path = root.join("target");
+    fs::create_dir(&path).unwrap();
+    let request = crate::file_operations::TrashRequest {
+        token: 1,
+        targets: vec![crate::file_operations::TrashTarget {
+            path: path.clone(),
+            name: "target".into(),
+            is_dir: false,
+        }],
+        permanent: false,
+    };
+    let (tx, _rx) = mpsc::channel();
+
+    let result = run_trash(&request, &tx, &AtomicBool::new(false), &AtomicU64::new(0));
+
+    assert!(result.committed.is_empty());
+    assert_eq!(result.errors.len(), 1);
+    assert!(path.is_dir());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn restore_origin_cleanup_collects_only_names_inside_selected_trash() {
     let trash_dir = Path::new("/Users/paco/.Trash");
     let inside = trash_dir.join("inside.txt");
@@ -73,16 +136,20 @@ fn permanent_delete_removes_sidecars_only_for_recycle_bin_entries() {
         permanent: true,
     };
     let (result_tx, _result_rx) = mpsc::channel();
-    let (completed, errors, warnings, stopped_early) = run_permanent_delete(
+    let result = run_permanent_delete(
         &request,
         &result_tx,
         &AtomicBool::new(false),
         &AtomicU64::new(0),
     );
 
-    assert_eq!((completed, stopped_early), (2, false));
-    assert!(errors.is_empty(), "errors: {errors:?}");
-    assert!(warnings.is_empty(), "warnings: {warnings:?}");
+    assert_eq!((result.committed.len(), result.stopped_early), (2, false));
+    assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+    assert!(
+        result.warnings.is_empty(),
+        "warnings: {:?}",
+        result.warnings
+    );
     assert!(
         !bin.join("$I0A5E05.txt").exists(),
         "the deleted entry's sidecar should be removed"
@@ -120,20 +187,21 @@ fn permanent_delete_reports_sidecar_failures_and_keeps_going() {
         permanent: true,
     };
     let (result_tx, _result_rx) = mpsc::channel();
-    let (completed, errors, warnings, stopped_early) = run_permanent_delete(
+    let result = run_permanent_delete(
         &request,
         &result_tx,
         &AtomicBool::new(false),
         &AtomicU64::new(0),
     );
 
-    assert_eq!((completed, stopped_early), (2, false));
-    assert!(errors.is_empty(), "errors: {errors:?}");
-    assert_eq!(warnings.len(), 1, "warnings: {warnings:?}");
+    assert_eq!((result.committed.len(), result.stopped_early), (2, false));
+    assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+    assert_eq!(result.warnings.len(), 1, "warnings: {:?}", result.warnings);
     assert!(
-        warnings[0].starts_with("Deleted \"a.txt\", but could not remove its Recycle Bin metadata"),
+        result.warnings[0]
+            .starts_with("Deleted \"a.txt\", but could not remove its Recycle Bin metadata"),
         "unexpected warning: {}",
-        warnings[0]
+        result.warnings[0]
     );
     assert!(
         !stuck.exists() && !fine.exists(),
@@ -145,6 +213,63 @@ fn permanent_delete_reports_sidecar_failures_and_keeps_going() {
     );
 
     fs::remove_dir_all(&bin).unwrap();
+}
+
+#[test]
+fn failed_delete_is_verified_when_original_path_is_gone() {
+    let root = make_tmp_dir("delete-gone");
+    let path = root.join("gone.txt");
+    let target = crate::file_operations::TrashTarget {
+        path: path.clone(),
+        name: "gone.txt".into(),
+        is_dir: false,
+    };
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    let mut uncertain_roots = Vec::new();
+
+    let removed = finish_failed_permanent_delete(
+        &target,
+        false,
+        std::io::Error::new(std::io::ErrorKind::PermissionDenied, "reported failure"),
+        &mut errors,
+        &mut warnings,
+        &mut uncertain_roots,
+    );
+
+    assert!(removed);
+    assert!(errors.is_empty());
+    assert_eq!(warnings.len(), 1);
+    assert!(uncertain_roots.is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn failed_in_place_recursive_delete_reconciles_its_root() {
+    let path = make_tmp_dir("partial-recursive-delete");
+    let target = crate::file_operations::TrashTarget {
+        path: path.clone(),
+        name: "partial".to_string(),
+        is_dir: true,
+    };
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    let mut uncertain_roots = Vec::new();
+
+    let removed = finish_failed_permanent_delete(
+        &target,
+        true,
+        std::io::Error::new(std::io::ErrorKind::PermissionDenied, "partial failure"),
+        &mut errors,
+        &mut warnings,
+        &mut uncertain_roots,
+    );
+
+    assert!(!removed);
+    assert_eq!(uncertain_roots, vec![path.clone()]);
+    assert_eq!(errors.len(), 1);
+    assert!(warnings.is_empty());
+    let _ = fs::remove_dir_all(path);
 }
 
 #[test]
@@ -242,13 +367,47 @@ fn trash_name_correlation_never_reuses_preexisting_names() {
 }
 
 #[test]
-fn restore_metadata_warning_preserves_completed_trash_count() {
+fn restore_metadata_warning_preserves_committed_trash_outcome() {
+    let committed = vec![TrashCommit {
+        source: PathBuf::from("/tmp/report.pdf"),
+        destination: Some(PathBuf::from("/tmp/.Trash/report.pdf")),
+        subtree: false,
+    }];
     assert_eq!(
-        finish_macos_trash(1, vec!["store is read-only".to_string()]),
+        finish_macos_trash(committed.clone(), vec!["store is read-only".to_string()]),
         TrashBatchBackendResult::CompletedWithWarning {
-            completed: 1,
+            committed,
             warning: "store is read-only".to_string(),
         }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn macos_trash_result_keeps_non_utf8_destination() {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    let destination = PathBuf::from(OsString::from_vec(b"/tmp/.Trash/report-\xff".to_vec()));
+    let result = finish_macos_trash(
+        vec![TrashCommit {
+            source: PathBuf::from("/tmp/report"),
+            destination: Some(destination.clone()),
+            subtree: false,
+        }],
+        Vec::new(),
+    );
+    let TrashBatchBackendResult::Completed(committed) = result else {
+        panic!("expected completed trash result");
+    };
+
+    assert_eq!(
+        committed[0]
+            .destination
+            .as_deref()
+            .unwrap()
+            .as_os_str()
+            .as_bytes(),
+        destination.as_os_str().as_bytes()
     );
 }
 
@@ -305,6 +464,7 @@ fn gio_first_falls_back_when_gio_is_unavailable() {
     let paths = vec![first, second];
     let refs = path_refs(&paths);
     let mut gio_calls = 0usize;
+    let expected = trash_commits(&refs);
     let mut fallback_paths = Vec::new();
 
     let result = trash_with_gio_runner(
@@ -319,7 +479,7 @@ fn gio_first_falls_back_when_gio_is_unavailable() {
         },
     );
 
-    assert_eq!(result, TrashBatchBackendResult::Completed);
+    assert_eq!(result, TrashBatchBackendResult::Completed(expected));
     assert_eq!(gio_calls, 1);
     assert_eq!(fallback_paths, paths);
     let _ = fs::remove_dir_all(&root);
@@ -336,6 +496,7 @@ fn gio_first_falls_back_for_remaining_paths_after_partial_failure() {
     let paths = vec![moved.clone(), remaining.clone()];
     let refs = path_refs(&paths);
     let mut fallback_paths = Vec::new();
+    let remaining_commit = trash_commits(&refs)[1].clone();
 
     let result = trash_with_gio_runner(
         &refs,
@@ -352,7 +513,14 @@ fn gio_first_falls_back_for_remaining_paths_after_partial_failure() {
         },
     );
 
-    assert_eq!(result, TrashBatchBackendResult::Completed);
+    assert_eq!(
+        result,
+        TrashBatchBackendResult::Failed {
+            committed: vec![remaining_commit],
+            uncertain_roots: vec![moved.clone()],
+            error: "Could not verify all trashed items: gio failed on this mount".to_string(),
+        }
+    );
     assert_eq!(fallback_paths, vec![remaining]);
     assert!(!moved.exists());
     assert!(!paths[1].exists());
@@ -361,7 +529,7 @@ fn gio_first_falls_back_for_remaining_paths_after_partial_failure() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn gio_first_reports_completed_count_when_fallback_fails() {
+fn gio_first_marks_failed_batch_and_fallback_uncertain() {
     let root = make_tmp_dir("gio-fallback-failure");
     let moved = root.join("moved.jpg");
     let remaining = root.join("remaining.jpg");
@@ -382,8 +550,36 @@ fn gio_first_reports_completed_count_when_fallback_fails() {
     assert_eq!(
         result,
         TrashBatchBackendResult::Failed {
-            completed: 1,
+            committed: Vec::new(),
+            uncertain_roots: paths.clone(),
             error: "Could not trash all items: gio failed on this mount; fallback failed: fallback failed too".to_string(),
+        }
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn aggregate_fallback_failure_marks_every_source_uncertain() {
+    let root = make_tmp_dir("gio-aggregate-uncertain");
+    let paths = vec![root.join("a.jpg"), root.join("b.jpg")];
+    for path in &paths {
+        fs::write(path, b"x").unwrap();
+    }
+    let refs = path_refs(&paths);
+
+    let result = trash_with_gio_runner(
+        &refs,
+        |_| GioTrashCommandResult::Unavailable,
+        |_| Err("aggregate failure".to_string()),
+    );
+
+    assert_eq!(
+        result,
+        TrashBatchBackendResult::Failed {
+            committed: Vec::new(),
+            uncertain_roots: paths.clone(),
+            error: "Could not trash all items: gio trash is not available; fallback failed: aggregate failure".to_string(),
         }
     );
     let _ = fs::remove_dir_all(&root);
@@ -534,14 +730,13 @@ fn staged_cleanup_succeeds_and_returns_no_errors() {
 }
 
 #[test]
-fn staged_cleanup_returns_name_on_failure() {
-    // Pass a path that does not exist — remove_dir_all returns an error.
-    let parent = make_tmp_dir("cleanup-fail-parent");
-    let missing = parent.join("ghost-dir");
+fn staged_cleanup_treats_an_already_missing_entry_as_reclaimed() {
+    let parent = make_tmp_dir("cleanup-missing");
+    let missing = parent.join("already-reclaimed");
 
-    let errors = run_staged_cleanup(vec![("ghost-dir".to_string(), missing)]);
+    let errors = run_staged_cleanup(vec![("already-reclaimed".to_string(), missing)]);
 
-    assert_eq!(errors, vec!["ghost-dir"]);
+    assert!(errors.is_empty());
     let _ = fs::remove_dir_all(&parent);
 }
 
@@ -551,15 +746,15 @@ fn staged_cleanup_reports_only_failed_entries() {
     let good = staging.join("good");
     fs::create_dir_all(&good).unwrap();
 
-    let bad = staging.join("bad-ghost");
-    // `bad` deliberately never created
+    let bad = staging.join("not-a-directory");
+    fs::write(&bad, b"x").unwrap();
 
     let errors = run_staged_cleanup(vec![
         ("good".to_string(), good.clone()),
-        ("bad-ghost".to_string(), bad),
+        ("not-a-directory".to_string(), bad),
     ]);
 
-    assert_eq!(errors, vec!["bad-ghost"]);
+    assert_eq!(errors, vec!["not-a-directory"]);
     assert!(!good.exists());
     let _ = fs::remove_dir_all(&staging);
 }
