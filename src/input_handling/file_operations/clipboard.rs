@@ -36,16 +36,20 @@ impl App {
     }
 
     pub(crate) fn paste(&mut self) -> Result<()> {
+        if self.coordination_pending() {
+            self.status = "Waiting for another application's safety check".into();
+            return Ok(());
+        }
         if crate::filesystem::is_in_recycle_bin(&self.file_browser.cwd) {
             self.status = "Cannot paste into the Recycle Bin".to_string();
             return Ok(());
         }
         let preparation = self.file_operations.prepare_paste(&self.file_browser.cwd);
-        if let Some(request) = preparation.request {
-            self.job_scheduler.submit_paste(request);
-        }
         if let Some(status) = preparation.status {
             self.status = status;
+        }
+        if let Some(request) = preparation.request {
+            self.begin_cut_or_copy_paste(request)?;
         }
         Ok(())
     }
@@ -153,6 +157,10 @@ impl App {
         paths: Vec<PathBuf>,
         op: ClipOp,
     ) -> Result<bool> {
+        if self.coordination_pending() {
+            self.status = "Waiting for another application's safety check".into();
+            return Ok(false);
+        }
         if crate::filesystem::is_in_recycle_bin(cwd) {
             self.status = "Cannot paste into the Recycle Bin".to_string();
             return Ok(false);
@@ -160,12 +168,11 @@ impl App {
         let preparation = self
             .file_operations
             .prepare_system_clipboard_paste(cwd, paths, op);
-        if let Some(request) = preparation.request {
-            self.job_scheduler.submit_paste(request);
-        }
-        // Progress is rendered by the left status-bar chip. Do not leave a
-        // stale right-side message competing with it while the transfer runs.
+        // Progress is rendered by the left status-bar chip.
         self.status = preparation.status.unwrap_or_default();
+        if let Some(request) = preparation.request {
+            self.begin_cut_or_copy_paste(request)?;
+        }
         Ok(preparation.accepted)
     }
 
@@ -184,15 +191,18 @@ impl App {
 
     #[cfg(any(unix, test))]
     fn prepare_drag_and_drop_paths(&mut self, paths: Vec<PathBuf>, op: ClipOp) -> Result<bool> {
+        if self.coordination_pending() {
+            self.status = "Waiting for another application's safety check".into();
+            return Ok(false);
+        }
         let preparation =
             self.file_operations
                 .prepare_drag_and_drop(&self.file_browser.cwd, paths, op);
-        if let Some(request) = preparation.request {
-            self.job_scheduler.submit_paste(request);
-        }
-        // Drag-and-drop uses the same progress chip, not a second running
-        // message in the right-side status area.
+        // Drag-and-drop uses the same progress chip, not a second running message.
         self.status = preparation.status.unwrap_or_default();
+        if let Some(request) = preparation.request {
+            self.begin_cut_or_copy_paste(request)?;
+        }
         Ok(preparation.accepted)
     }
 

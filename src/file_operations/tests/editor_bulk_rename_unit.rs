@@ -113,6 +113,8 @@ fn editor_plan_accepts_relative_paths_in_multiple_directories() {
     let root = std::env::temp_dir().join(format!("elio-editor-rename-plan-{}", std::process::id()));
     std::fs::create_dir_all(root.join("left")).expect("failed to create left dir");
     std::fs::create_dir_all(root.join("right")).expect("failed to create right dir");
+    std::fs::write(root.join("left/a.txt"), "left").expect("failed to create left file");
+    std::fs::write(root.join("right/b.txt"), "right").expect("failed to create right file");
     let items = vec![
         item(&root.join("left/a.txt"), false),
         item(&root.join("right/b.txt"), false),
@@ -137,7 +139,7 @@ fn editor_plan_rejects_parent_traversal() {
 }
 
 #[test]
-fn apply_failure_rolls_back_chained_renames_without_overwriting() {
+fn prevalidation_rejects_chained_collision_without_staging() {
     let root = std::env::temp_dir().join(format!(
         "elio-editor-rename-rollback-{}",
         std::process::id()
@@ -157,17 +159,19 @@ fn apply_failure_rolls_back_chained_renames_without_overwriting() {
             original_label: "a.txt".to_string(),
             new_label: "b.txt".to_string(),
             new_path: b.clone(),
+            affects_subtree: false,
         },
         RenameOp {
             old_path: b.clone(),
             original_label: "b.txt".to_string(),
             new_label: "c.txt".to_string(),
             new_path: c.clone(),
+            affects_subtree: false,
         },
     ];
 
     let error = apply_rename_ops(&ops).expect_err("second apply should fail");
-    assert!(error.to_string().contains("Could not rename \"b.txt\""));
+    assert!(error.to_string().contains("\"c.txt\" already exists"));
     assert_eq!(
         std::fs::read_to_string(&a).expect("a should be restored"),
         "alpha"
@@ -188,4 +192,51 @@ fn apply_failure_rolls_back_chained_renames_without_overwriting() {
     );
 
     std::fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[cfg(unix)]
+#[test]
+fn bulk_plan_does_not_follow_directory_symlink() {
+    use std::os::unix::fs::symlink;
+    let root = std::env::temp_dir().join(format!("elio-bulk-link-{}", std::process::id()));
+    fs::create_dir_all(root.join("target")).expect("failed to create target");
+    let source = root.join("link");
+    symlink(root.join("target"), &source).expect("failed to create symlink");
+    let plan = build_rename_plan(&[item(&source, true)], &["renamed-link".into()], None)
+        .expect("symlink should be prepared");
+    assert_eq!(plan.len(), 1);
+    assert!(!plan[0].affects_subtree);
+    fs::remove_dir_all(root).expect("failed to remove test root");
+}
+
+#[test]
+fn conflicted_rollback_preserves_new_file_and_marks_both_directories_uncertain() {
+    let root = std::env::temp_dir().join(format!("elio-bulk-conflict-{}", std::process::id()));
+    let left = root.join("left");
+    let right = root.join("right");
+    let stage = left.join(".elio-rename-stage");
+    fs::create_dir_all(&stage).expect("failed to create stage");
+    fs::create_dir_all(&right).expect("failed to create destination directory");
+    let source = left.join("a.txt");
+    let staged = stage.join("a.txt");
+    fs::write(&staged, "original").expect("failed to stage original");
+    fs::write(&source, "other app").expect("failed to create concurrent replacement");
+    let op = RenameOp {
+        old_path: source.clone(),
+        original_label: "a.txt".into(),
+        new_label: "b.txt".into(),
+        new_path: right.join("b.txt"),
+        affects_subtree: false,
+    };
+    let stage_entry = StagedRename {
+        op: &op,
+        temp_path: staged.clone(),
+        temp_dir: stage,
+    };
+    let mut roots = Vec::new();
+    rollback_staged(&[stage_entry], &mut roots);
+    assert_eq!(fs::read_to_string(source).unwrap(), "other app");
+    assert_eq!(fs::read_to_string(staged).unwrap(), "original");
+    assert_eq!(roots, vec![left, right]);
+    fs::remove_dir_all(root).expect("failed to remove test root");
 }

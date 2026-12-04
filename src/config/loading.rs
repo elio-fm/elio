@@ -23,6 +23,7 @@ pub(super) struct Config {
     pub(super) keys: KeyBindings,
     pub(super) open: OpenConfig,
     pub(super) portal: PortalConfig,
+    pub(super) coordination_timeout_ms: u64,
 }
 
 #[derive(Deserialize, Default)]
@@ -36,6 +37,12 @@ struct ConfigFile {
     keys: Option<super::key_bindings::KeysConfigOverride>,
     open: Option<super::open::OpenConfigOverride>,
     portal: Option<super::portal::PortalConfigOverride>,
+    coordination: Option<CoordinationConfigOverride>,
+}
+
+#[derive(Deserialize, Default)]
+struct CoordinationConfigOverride {
+    preflight_timeout_ms: Option<u64>,
 }
 
 pub(super) fn initialize(path: Option<&Path>) -> anyhow::Result<()> {
@@ -175,6 +182,7 @@ impl Config {
             keys: KeyBindings::default(),
             open: OpenConfig::default(),
             portal: PortalConfig::default(),
+            coordination_timeout_ms: 2_000,
         }
     }
 
@@ -210,6 +218,12 @@ impl Config {
         }
         if let Some(portal) = parsed.portal {
             resolved.portal.apply_override(portal);
+        }
+        if let Some(timeout) = parsed
+            .coordination
+            .and_then(|coordination| coordination.preflight_timeout_ms)
+        {
+            resolved.coordination_timeout_ms = timeout.clamp(100, 60_000);
         }
         Ok(resolved)
     }

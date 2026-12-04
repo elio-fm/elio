@@ -132,3 +132,13 @@ fn invalid_explicit_config_falls_back_to_defaults() {
     assert!(!config.ui.show_hidden);
     fs::remove_dir_all(root).expect("config directory should be removed");
 }
+
+#[test]
+fn coordination_deadline_defaults_to_two_seconds_and_clamps_overrides() {
+    assert_eq!(Config::default_config().coordination_timeout_ms, 2_000);
+    for (value, expected) in [(1, 100), (750, 750), (120_000, 60_000)] {
+        let config = Config::from_str(&format!("[coordination]\npreflight_timeout_ms = {value}\n"))
+            .expect("coordination timeout should parse");
+        assert_eq!(config.coordination_timeout_ms, expected);
+    }
+}

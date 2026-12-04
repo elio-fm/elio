@@ -28,7 +28,7 @@ pub(in crate::ui) fn render_editor_rename_confirm_overlay(
         .max(1)
         .min(item_count.clamp(1, 12) as u16);
     let popup_width = area.width.saturating_sub(8).clamp(48, 88);
-    let popup_height = visible_lines + 5;
+    let popup_height = visible_lines + 6;
     let popup = helpers::centered_rect(area, popup_width, popup_height);
     state.rename_panel = Some(popup);
 
@@ -45,7 +45,11 @@ pub(in crate::ui) fn render_editor_rename_confirm_overlay(
     let inner = helpers::inner_with_padding(popup);
     let rows = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(visible_lines + 2), Constraint::Length(1)])
+        .constraints([
+            Constraint::Length(visible_lines + 2),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
         .split(inner);
 
     frame.render_widget(
@@ -160,4 +164,14 @@ pub(in crate::ui) fn render_editor_rename_confirm_overlay(
         .style(Style::default().bg(palette.chrome_alt)),
         rows[1],
     );
+    if let Some(error) = app.file_operations.editor_rename_confirm_error() {
+        frame.render_widget(
+            Paragraph::new(helpers::clamp_label(
+                error,
+                rows[2].width.saturating_sub(2) as usize,
+            ))
+            .style(Style::default().bg(palette.chrome_alt).fg(palette.accent)),
+            rows[2],
+        );
+    }
 }

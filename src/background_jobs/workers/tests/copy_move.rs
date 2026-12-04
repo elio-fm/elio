@@ -17,7 +17,10 @@ fn duplicate_plain_name_uses_underscore_suffixes() {
     let dir = temp_path("plain");
     fs::create_dir_all(&dir).expect("failed to create temp dir");
     fs::write(dir.join("example"), "data").expect("failed to write source");
-    assert_eq!(unique_dest(&dir, "example"), dir.join("example_1"));
+    assert_eq!(
+        unique_dest(&dir, "example".as_ref(), None),
+        dir.join("example_1")
+    );
     fs::remove_dir_all(&dir).expect("failed to remove temp dir");
 }
 
@@ -27,7 +30,10 @@ fn duplicate_original_skips_to_next_available_suffix() {
     fs::create_dir_all(&dir).expect("failed to create temp dir");
     fs::write(dir.join("example"), "base").expect("failed to write base file");
     fs::write(dir.join("example_1"), "copy").expect("failed to write suffixed file");
-    assert_eq!(unique_dest(&dir, "example"), dir.join("example_2"));
+    assert_eq!(
+        unique_dest(&dir, "example".as_ref(), None),
+        dir.join("example_2")
+    );
     fs::remove_dir_all(&dir).expect("failed to remove temp dir");
 }
 
@@ -36,7 +42,10 @@ fn duplicate_suffixed_name_stays_literal() {
     let dir = temp_path("nested-suffix");
     fs::create_dir_all(&dir).expect("failed to create temp dir");
     fs::write(dir.join("aur_1"), "report").expect("failed to write source");
-    assert_eq!(unique_dest(&dir, "aur_1"), dir.join("aur_1_1"));
+    assert_eq!(
+        unique_dest(&dir, "aur_1".as_ref(), None),
+        dir.join("aur_1_1")
+    );
     fs::remove_dir_all(&dir).expect("failed to remove temp dir");
 }
 
@@ -45,7 +54,10 @@ fn duplicate_suffixed_name_with_extension_stays_literal() {
     let dir = temp_path("nested-suffix-ext");
     fs::create_dir_all(&dir).expect("failed to create temp dir");
     fs::write(dir.join("aur_1.txt"), "copy").expect("failed to write source");
-    assert_eq!(unique_dest(&dir, "aur_1.txt"), dir.join("aur_1_1.txt"));
+    assert_eq!(
+        unique_dest(&dir, "aur_1.txt".as_ref(), None),
+        dir.join("aur_1_1.txt")
+    );
     fs::remove_dir_all(&dir).expect("failed to remove temp dir");
 }
 
@@ -115,4 +127,116 @@ fn copy_recursive_for_move_keeps_symlinks_and_folder_permissions() {
         .mode();
     assert_eq!(mode & 0o777, 0o700);
     fs::remove_dir_all(&root).expect("failed to remove temp root");
+}
+
+fn cut_request(paths: Vec<PathBuf>, dest_dir: PathBuf, destinations: Vec<PathBuf>) -> PasteRequest {
+    PasteRequest {
+        token: 1,
+        dest_dir,
+        paths,
+        op: ClipOp::Cut,
+        origin: PasteOrigin::Clipboard,
+        planned_destinations: Some(destinations.into_iter().map(Some).collect()),
+        queued: false,
+    }
+}
+
+fn run_test_paste(request: &PasteRequest) -> PasteRunResult {
+    let (sender, receiver) = mpsc::channel();
+    let result = run_paste(
+        request,
+        &sender,
+        &AtomicBool::new(false),
+        &AtomicU64::new(0),
+    );
+    let progress: Vec<_> = receiver
+        .try_iter()
+        .map(|message| match message {
+            JobResult::Paste(build) => build,
+            _ => panic!("worker sent another job result"),
+        })
+        .collect();
+    assert!(progress.iter().all(|build| {
+        !build.done && build.committed.is_empty() && build.uncertain_roots.is_empty()
+    }));
+    result
+}
+
+#[test]
+fn cut_reports_only_verified_partial_moves() {
+    let root = temp_path("partial-outcomes");
+    let sources = root.join("sources");
+    let destination = root.join("destination");
+    let moved_source = sources.join("moved");
+    let blocked_source = sources.join("blocked.txt");
+    let no_op = destination.join("already-here.txt");
+    let moved_destination = destination.join("moved");
+    let blocked_destination = destination.join("blocked.txt");
+    fs::create_dir_all(&moved_source).unwrap();
+    fs::create_dir_all(&destination).unwrap();
+    fs::write(moved_source.join("child.txt"), "data").unwrap();
+    fs::write(&blocked_source, "source").unwrap();
+    fs::write(&blocked_destination, "occupied").unwrap();
+    fs::write(&no_op, "same").unwrap();
+    let request = cut_request(
+        vec![moved_source.clone(), blocked_source.clone(), no_op.clone()],
+        destination.clone(),
+        vec![moved_destination.clone(), blocked_destination, no_op],
+    );
+    let result = run_test_paste(&request);
+    assert_eq!(result.completed, 1);
+    assert_eq!(result.already_here, 1);
+    assert_eq!(result.errors.len(), 1);
+    assert_eq!(
+        result.committed,
+        vec![PasteCommit {
+            source: moved_source.clone(),
+            destination: moved_destination.clone(),
+            subtree: true,
+        }]
+    );
+    assert!(result.uncertain_roots.is_empty());
+    assert!(!moved_source.exists() && moved_destination.join("child.txt").exists());
+    assert!(blocked_source.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn copied_source_removal_failure_is_uncertain_not_committed() {
+    let root = temp_path("source-removal-failure");
+    let source_dir = root.join("sources");
+    let destination_dir = root.join("destination");
+    let source = source_dir.join("report.txt");
+    let destination = destination_dir.join("report.txt");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&destination_dir).unwrap();
+    fs::write(&source, "report").unwrap();
+    let request = cut_request(
+        vec![source.clone()],
+        destination_dir.clone(),
+        vec![destination.clone()],
+    );
+    let (sender, receiver) = mpsc::channel();
+    let result = run_paste_with(
+        &request,
+        &sender,
+        &AtomicBool::new(false),
+        &AtomicU64::new(0),
+        |src, dest, subtree| {
+            move_across_devices_with(src, dest, subtree, |_, _| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "removal denied",
+                ))
+            })
+        },
+    );
+    assert_eq!(result.completed, 0);
+    assert!(result.committed.is_empty() && result.destination_paths.is_empty());
+    assert_eq!(result.uncertain_roots, vec![source_dir, destination_dir]);
+    assert_eq!(result.errors.len(), 1);
+    assert_eq!(fs::read_to_string(source).unwrap(), "report");
+    assert_eq!(fs::read_to_string(destination).unwrap(), "report");
+    assert!(receiver.try_iter().all(|message| matches!(message, JobResult::Paste(build) if build.committed.is_empty() && build.uncertain_roots.is_empty())));
+    fs::remove_dir_all(root).unwrap();
 }

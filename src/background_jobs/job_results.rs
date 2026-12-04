@@ -216,16 +216,28 @@ pub(crate) struct ArchiveExtractBuild {
     pub(crate) password_request: Option<ArchiveExtractRequest>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PasteCommit {
+    pub(crate) source: PathBuf,
+    pub(crate) destination: PathBuf,
+    pub(crate) subtree: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct PasteBuild {
     pub(crate) token: u64,
     pub(crate) completed: usize,
     /// `true` on the final result; `false` on intermediate progress updates.
     pub(crate) done: bool,
+    pub(crate) stopped_early: bool,
     /// Populated only when `done = true`.
     pub(crate) status: Option<String>,
     /// Destination paths actually written by the completed paste/drop.
     pub(crate) destination_paths: Vec<PathBuf>,
+    /// Only verified source-to-destination cut moves; no speculative pairing by counts.
+    pub(crate) committed: Vec<PasteCommit>,
+    /// Parent directories affected by a result that could not be verified.
+    pub(crate) uncertain_roots: Vec<PathBuf>,
 }
 
 #[derive(Debug)]

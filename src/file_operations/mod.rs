@@ -24,17 +24,17 @@ pub(crate) use archive_extraction::{
 pub(crate) use bulk_rename::BulkRenameItem;
 pub(crate) use bulk_rename::BulkRenameOverlay;
 pub(crate) use copy_move::{
-    ClipOp, Clipboard, PasteOrigin, PasteProgress, PasteRequest, QueuedPaste,
+    ClipOp, Clipboard, PasteOrigin, PasteProgress, PasteRequest, QueuedPaste, unique_dest,
 };
 pub(crate) use copy_to_clipboard::CopyOverlay;
 pub(crate) use create::CreateOverlay;
-pub(crate) use editor_bulk_rename::{BulkRenameConfirmation, EditorRenameConfirmOverlay};
+pub(crate) use editor_bulk_rename::{BulkRenameCompletion, EditorRenameConfirmOverlay, RenameOp};
 #[cfg(unix)]
 pub(crate) use editor_bulk_rename::{
     BulkRenameEditorSession, EditorBulkRenameLaunch, EditorRenameReview,
 };
 pub(crate) use file_operations_state::FileOperationsState;
-pub(crate) use rename::RenameOverlay;
+pub(crate) use rename::{RenameOverlay, RenamePlan};
 pub(crate) use restore::{RestoreConfirmation, RestoreOverlay, RestoreProgress, RestoreRequest};
 #[cfg(unix)]
 pub(crate) use trash_delete::likely_cross_device_trash;

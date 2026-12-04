@@ -179,7 +179,7 @@ fn confirm_bulk_rename_reports_duplicate_destination_names() {
 }
 
 #[test]
-fn confirm_bulk_rename_apply_failure_keeps_review_context() {
+fn preflight_failure_keeps_bulk_review_context() {
     let root = temp_path("bulk-rename-apply-failure");
     fs::create_dir_all(&root).expect("failed to create temp root");
     let missing = root.join("missing.txt");
@@ -202,13 +202,14 @@ fn confirm_bulk_rename_apply_failure_keeps_review_context() {
     });
 
     app.confirm_bulk_rename()
-        .expect("apply failure should be reported as status");
+        .expect("invalid plan should stay editable");
 
     assert!(app.file_operations.bulk_rename.is_some());
     assert!(app.file_browser.selected_paths.contains(&missing));
     assert!(
-        app.status_message()
-            .starts_with("Could not rename \"missing.txt\":")
+        app.file_operations
+            .bulk_rename_line_error(0)
+            .is_some_and(|error| error.starts_with("Could not inspect source:"))
     );
     assert!(app.file_browser.directory_runtime.pending_load.is_none());
 
@@ -374,5 +375,44 @@ fn bulk_rename_selected_parent_of_current_directory_reloads_parent() {
 
     app.file_browser.directory_runtime.watch = None;
     drop(app);
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[test]
+fn bulk_destination_drift_aborts_whole_plan_before_staging() {
+    let root = temp_path("bulk-destination-drift");
+    fs::create_dir_all(&root).expect("failed to create temp root");
+    let first = root.join("a.txt");
+    let second = root.join("c.txt");
+    fs::write(&first, "first").expect("failed to write first source");
+    fs::write(&second, "second").expect("failed to write second source");
+    let mut state = crate::file_operations::FileOperationsState::default();
+    state.open_bulk_rename_prompt(vec![first.clone(), second.clone()]);
+    state.bulk_rename_overlay_mut().unwrap().new_names = vec!["b.txt".into(), "d.txt".into()];
+    let plan = state
+        .prepare_bulk_rename_plan()
+        .expect("plan should prepare");
+    assert_eq!(plan.len(), 2);
+    assert!(first.exists() && second.exists());
+    assert!(fs::read_dir(&root).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".elio-rename-")
+    }));
+    fs::write(root.join("d.txt"), "other app").expect("failed to create destination drift");
+    assert!(state.apply_prepared_bulk_rename(plan).is_err());
+    assert_eq!(fs::read_to_string(first).unwrap(), "first");
+    assert_eq!(fs::read_to_string(second).unwrap(), "second");
+    assert_eq!(fs::read_to_string(root.join("d.txt")).unwrap(), "other app");
+    assert!(state.bulk_rename_is_open());
+    assert!(fs::read_dir(&root).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".elio-rename-")
+    }));
     fs::remove_dir_all(root).expect("failed to remove temp root");
 }

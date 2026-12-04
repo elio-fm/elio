@@ -1004,6 +1004,45 @@ fn duplicate_rename_while_loading_patches_paths_without_restarting_scan() {
 }
 
 #[test]
+fn duplicate_rename_preserves_finder_and_rebases_actual_path() {
+    let root = temp_path("protected-rename");
+    fs::create_dir_all(&root).expect("failed to create root");
+    fs::write(root.join("alpha.txt"), "same").expect("failed to create source");
+    fs::write(root.join("beta.txt"), "same").expect("failed to create duplicate");
+    let mut app = App::new_at(root.clone()).expect("failed to create app");
+    app.open_duplicate_finder();
+    let token = app.duplicate_finder.scan_token;
+    let finder = app.duplicate_finder.session.as_mut().expect("finder open");
+    finder.groups = vec![duplicate_group_at(&root, 42, 4, &["alpha.txt", "beta.txt"])];
+    finder.loading = false;
+    app.open_duplicate_rename();
+    app.file_operations
+        .rename_overlay_mut()
+        .expect("rename prompt open")
+        .input = "renamed.txt".into();
+
+    app.confirm_rename().expect("rename should complete");
+
+    assert!(!root.join("alpha.txt").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("renamed.txt")).unwrap(),
+        "same"
+    );
+    assert!(!app.file_operations.rename_is_open());
+    assert_eq!(app.duplicate_finder.scan_token, token);
+    let finder = app
+        .duplicate_finder
+        .session
+        .as_ref()
+        .expect("finder stays open");
+    assert_eq!(finder.groups[0].files[0].path, root.join("renamed.txt"));
+    assert_eq!(finder.selected, 0);
+    assert_eq!(app.status, "Renamed \"alpha.txt\" → \"renamed.txt\"");
+    app.close_duplicate_finder();
+    fs::remove_dir_all(root).expect("failed to remove root");
+}
+
+#[test]
 fn hidden_duplicate_preview_layout_keeps_content_target_but_no_image_surface() {
     let root = temp_path("hidden-preview-layout");
     fs::create_dir_all(&root).expect("failed to create temp root");
