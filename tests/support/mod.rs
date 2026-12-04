@@ -1,3 +1,6 @@
+#[allow(dead_code)]
+pub mod coordination;
+
 use std::{
     path::PathBuf,
     process::Command,

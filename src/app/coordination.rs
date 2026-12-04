@@ -26,6 +26,26 @@ struct OperationRef {
     request_id: RequestId,
     operation: OperationKind,
     target_count: usize,
+    publish_paths: bool,
+}
+
+fn terminal_outcome(
+    origin_id: OriginId,
+    reference: &OperationRef,
+    status: TerminalStatus,
+    reason: Option<String>,
+) -> TerminalOutcome {
+    TerminalOutcome {
+        origin_id,
+        operation_id: reference.operation_id.clone(),
+        request_id: reference.request_id.clone(),
+        status,
+        reason: if reference.publish_paths {
+            reason
+        } else {
+            None
+        },
+    }
 }
 
 pub(crate) enum PendingMutation {
@@ -41,6 +61,13 @@ struct Pending {
     expires: Instant,
 }
 
+struct AwaitingBroker {
+    operation: OperationKind,
+    targets: Vec<(PathBuf, Option<PathBuf>, bool)>,
+    mutation: PendingMutation,
+    expires: Instant,
+}
+
 pub(crate) struct CoordinationState {
     client: Client,
     origin_id: OriginId,
@@ -49,6 +76,8 @@ pub(crate) struct CoordinationState {
     next_id: u64,
     sequence: u64,
     pending: Option<Pending>,
+    cancelled: HashMap<RequestId, OperationRef>,
+    awaiting_broker: Option<AwaitingBroker>,
     trash_jobs: HashMap<u64, OperationRef>,
     pending_reconciliation: VecDeque<(OperationId, Vec<NativePath>)>,
     paste_jobs: HashMap<u64, OperationRef>,
@@ -76,6 +105,8 @@ impl App {
             next_id: 0,
             sequence: 0,
             pending: None,
+            cancelled: HashMap::new(),
+            awaiting_broker: None,
             trash_jobs: HashMap::new(),
             pending_reconciliation: VecDeque::new(),
             paste_jobs: HashMap::new(),
@@ -86,7 +117,35 @@ impl App {
     pub(crate) fn coordination_pending(&self) -> bool {
         self.coordination
             .as_ref()
-            .is_some_and(|state| state.pending.is_some())
+            .is_some_and(|state| state.pending.is_some() || state.awaiting_broker.is_some())
+    }
+
+    pub(crate) fn cancel_waiting_for_broker(&mut self) -> bool {
+        let Some(awaiting) = self
+            .coordination
+            .as_mut()
+            .and_then(|state| state.awaiting_broker.take())
+        else {
+            return false;
+        };
+        self.restore_unstarted(awaiting.mutation);
+        self.status = "Operation cancelled while connecting to other applications".into();
+        true
+    }
+
+    pub(crate) fn cancel_pending_preflight(&mut self) -> bool {
+        let Some(state) = self.coordination.as_mut() else {
+            return false;
+        };
+        let Some(pending) = state.pending.take() else {
+            return false;
+        };
+        state
+            .cancelled
+            .insert(pending.reference.request_id.clone(), pending.reference);
+        self.restore_unstarted(pending.mutation);
+        self.status = "Operation cancelled while checking other applications".into();
+        true
     }
 
     pub(crate) fn begin_coordinated_rename(
@@ -180,18 +239,23 @@ impl App {
         if self
             .coordination
             .as_ref()
-            .is_some_and(|state| state.pending.is_some())
+            .is_some_and(|state| state.pending.is_some() || state.awaiting_broker.is_some())
         {
             self.restore_unstarted(mutation);
             self.status = "Waiting for another application's safety check".into();
             return Ok(());
         }
-        let Some(state) = self.coordination.as_ref() else {
+        let Some(state) = self.coordination.as_mut() else {
             return self.execute_coordinated(mutation, None);
         };
         if !state.ready {
-            self.execute_coordinated(mutation, None)?;
-            self.status = UNPROTECTED_WARNING.into();
+            state.awaiting_broker = Some(AwaitingBroker {
+                operation,
+                targets,
+                mutation,
+                expires: Instant::now() + crate::config::preflight_timeout(),
+            });
+            self.status = "Connecting to other applications…".into();
             return Ok(());
         }
         let target_count = targets.len();
@@ -227,6 +291,7 @@ impl App {
             request_id: RequestId::new(id),
             operation,
             target_count,
+            publish_paths: true,
         };
         let timeout = crate::config::preflight_timeout();
         let proposal = Proposal {
@@ -262,34 +327,47 @@ impl App {
         {
             match notice {
                 Notice::Ready(ready) => {
-                    if let Some(state) = self.coordination.as_mut() {
+                    let awaiting = self.coordination.as_mut().and_then(|state| {
                         state.ready = true;
-                    }
+                        state.awaiting_broker.take()
+                    });
                     if ready.reconciliation_required {
                         self.reconcile_coordination(&[]);
+                    }
+                    if let Some(awaiting) = awaiting
+                        && let Err(error) = self.begin_coordinated(
+                            awaiting.operation,
+                            awaiting.targets,
+                            awaiting.mutation,
+                        )
+                    {
+                        self.status = format!("Operation failed: {error}");
                     }
                     changed = true;
                 }
                 Notice::PreflightResult(result) => {
-                    let pending = self.coordination.as_mut().and_then(|state| {
-                        if state.pending.as_ref().is_some_and(|pending| {
-                            pending.reference.request_id == result.request_id
-                        }) {
-                            state.pending.take()
-                        } else {
-                            None
-                        }
-                    });
-                    if let Some(pending) = pending {
-                        match result.verdict {
-                            PreflightVerdict::Safe | PreflightVerdict::NoParticipants => {
-                                if let Err(error) = self
-                                    .execute_coordinated(pending.mutation, Some(&pending.reference))
-                                {
-                                    self.status = format!("Operation failed: {error}");
-                                }
+                    let cancelled = self
+                        .coordination
+                        .as_mut()
+                        .and_then(|state| state.cancelled.remove(&result.request_id));
+                    if let Some(reference) = cancelled {
+                        self.terminal(
+                            &reference,
+                            TerminalStatus::Aborted,
+                            Some("cancelled by user".into()),
+                        );
+                    } else {
+                        let pending = self.coordination.as_mut().and_then(|state| {
+                            if state.pending.as_ref().is_some_and(|pending| {
+                                pending.reference.request_id == result.request_id
+                            }) {
+                                state.pending.take()
+                            } else {
+                                None
                             }
-                            verdict => self.abort_coordinated(pending, verdict),
+                        });
+                        if let Some(pending) = pending {
+                            self.finish_preflight(pending, result.verdict);
                         }
                     }
                     changed = true;
@@ -306,6 +384,7 @@ impl App {
                     if let Some(state) = self.coordination.as_mut() {
                         state.ready = false;
                         state.pending_terminals.clear();
+                        state.cancelled.clear();
                         state.pending_reconciliation.clear();
                     }
                     if let Some(pending) = self
@@ -369,9 +448,43 @@ impl App {
             );
             changed = true;
         }
+        let awaiting_expired = self
+            .coordination
+            .as_ref()
+            .and_then(|state| state.awaiting_broker.as_ref())
+            .is_some_and(|awaiting| Instant::now() >= awaiting.expires);
+        if awaiting_expired
+            && let Some(awaiting) = self
+                .coordination
+                .as_mut()
+                .and_then(|state| state.awaiting_broker.take())
+        {
+            self.status = match self.execute_coordinated(awaiting.mutation, None) {
+                Ok(()) => UNPROTECTED_WARNING.into(),
+                Err(error) => format!("Operation failed: {error}; {UNPROTECTED_WARNING}"),
+            };
+            changed = true;
+        }
         self.flush_coordination_outcomes();
         changed
     }
+    fn finish_preflight(&mut self, mut pending: Pending, verdict: PreflightVerdict) {
+        pending.reference.publish_paths = match verdict {
+            PreflightVerdict::Safe | PreflightVerdict::NoParticipants => true,
+            verdict if invoking_user_protection_unavailable(&verdict) => false,
+            verdict => {
+                self.abort_coordinated(pending, verdict);
+                return;
+            }
+        };
+        if let Err(error) = self.execute_coordinated(pending.mutation, Some(&pending.reference)) {
+            self.status = self.status_after_unprotected_operation(
+                format!("Operation failed: {error}"),
+                Some(&pending.reference),
+            );
+        }
+    }
+
     fn abort_coordinated(&mut self, pending: Pending, verdict: PreflightVerdict) {
         let (reason, visible) = match verdict {
             PreflightVerdict::Unsafe {
@@ -465,6 +578,20 @@ impl App {
             PendingMutation::Paste(request) => self.file_operations.abort_paste_preflight(&request),
             PendingMutation::Trash(overlay) => self.file_operations.restore_trash_overlay(overlay),
             PendingMutation::Rename { .. } | PendingMutation::BulkRename { .. } => {}
+        }
+    }
+
+    fn status_after_unprotected_operation(
+        &self,
+        status: String,
+        reference: Option<&OperationRef>,
+    ) -> String {
+        if reference.is_some_and(|reference| !reference.publish_paths)
+            || self.coordination.as_ref().is_some_and(|state| !state.ready)
+        {
+            format!("{status}; {UNPROTECTED_WARNING}")
+        } else {
+            status
         }
     }
 
@@ -600,7 +727,10 @@ impl App {
             if let Some(reference) = reference {
                 self.terminal(reference, TerminalStatus::Failed, reason.clone());
             }
-            self.status = reason.unwrap_or_else(|| "Rename changed; review and retry".into());
+            self.status = self.status_after_unprotected_operation(
+                reason.unwrap_or_else(|| "Rename changed; review and retry".into()),
+                reference,
+            );
             return Ok(());
         };
         let duplicate_paths = duplicate.then(|| (plan.source.clone(), plan.destination.clone()));
@@ -615,11 +745,7 @@ impl App {
             );
             self.terminal(reference, TerminalStatus::Committed, None);
         }
-        let status = if self.coordination.as_ref().is_some_and(|state| !state.ready) {
-            format!("{}; {UNPROTECTED_WARNING}", completion.status)
-        } else {
-            completion.status
-        };
+        let status = self.status_after_unprotected_operation(completion.status, reference);
         if let Some((source, destination)) = duplicate_paths {
             self.apply_duplicate_rename_pairs(vec![(source, destination)]);
             self.status = status;
@@ -678,9 +804,8 @@ impl App {
                     }
                     self.terminal(reference, TerminalStatus::Committed, None);
                 }
-                if self.coordination.as_ref().is_some_and(|state| !state.ready) {
-                    completion.status = format!("{}; {UNPROTECTED_WARNING}", completion.status);
-                }
+                completion.status =
+                    self.status_after_unprotected_operation(completion.status, reference);
                 self.apply_bulk_rename_completion(completion)
             }
             Err(failure) => {
@@ -710,7 +835,7 @@ impl App {
                         *line = Some(failure.status.clone());
                     }
                 }
-                self.status = failure.status;
+                self.status = self.status_after_unprotected_operation(failure.status, reference);
                 Ok(())
             }
         }
@@ -764,6 +889,9 @@ impl App {
     }
 
     fn uncertain(&mut self, reference: &OperationRef, roots: &[PathBuf]) -> anyhow::Result<()> {
+        if !reference.publish_paths {
+            return Ok(());
+        }
         let roots = roots
             .iter()
             .cloned()
@@ -827,17 +955,19 @@ impl App {
         reason: Option<String>,
     ) {
         if let Some(state) = self.coordination.as_mut() {
-            state.pending_terminals.push_back(TerminalOutcome {
-                origin_id: state.origin_id.clone(),
-                operation_id: reference.operation_id.clone(),
-                request_id: reference.request_id.clone(),
+            state.pending_terminals.push_back(terminal_outcome(
+                state.origin_id.clone(),
+                reference,
                 status,
                 reason,
-            });
+            ));
         }
     }
 
     fn verified(&mut self, reference: &OperationRef, item: VerifiedItem) {
+        if !reference.publish_paths {
+            return;
+        }
         if let Some(state) = self.coordination.as_mut() {
             state.sequence += 1;
             let event_id = EventId::new(format!("{}-{}", state.origin_id.0, state.sequence));
@@ -1051,9 +1181,62 @@ fn completion_status(
     }
 }
 
+#[cfg(unix)]
+fn invoking_user_protection_unavailable(verdict: &PreflightVerdict) -> bool {
+    crate::coordination::elevated::protection_unavailable(verdict)
+}
+
+#[cfg(not(unix))]
+fn invoking_user_protection_unavailable(_: &PreflightVerdict) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        fs,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    fn prepared_rename(label: &str) -> (PathBuf, App, RenamePlan) {
+        let root = std::env::temp_dir().join(format!(
+            "elio-coordination-{label}-{}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("old");
+        fs::write(&source, b"content").unwrap();
+        let mut app = App::new_at(root.clone()).unwrap();
+        app.file_operations
+            .open_rename_prompt("old".to_string(), false);
+        app.file_operations.rename_overlay_mut().unwrap().input = "new".to_string();
+        let plan = app
+            .file_operations
+            .prepare_rename_plan(&root, Some(source))
+            .unwrap();
+        (root, app, plan)
+    }
+
+    fn pending(plan: RenamePlan) -> Pending {
+        Pending {
+            reference: OperationRef {
+                operation_id: OperationId::new("operation"),
+                request_id: RequestId::new("request"),
+                operation: OperationKind::Rename,
+                target_count: 1,
+                publish_paths: true,
+            },
+            mutation: PendingMutation::Rename {
+                plan,
+                duplicate: true,
+            },
+            expires: Instant::now(),
+        }
+    }
 
     #[test]
     fn completion_distinguishes_abort_partial_and_uncertain() {
@@ -1077,5 +1260,84 @@ mod tests {
             completion_status(0, 2, true, true),
             TerminalStatus::Uncertain
         );
+    }
+
+    #[test]
+    fn private_terminal_reason_never_reaches_broker_wire() {
+        let private_path = "/root/private-elio-secret";
+        let mut reference = OperationRef {
+            operation_id: OperationId::new("private-operation"),
+            request_id: RequestId::new("private-request"),
+            operation: OperationKind::Rename,
+            target_count: 1,
+            publish_paths: false,
+        };
+        let outcome = terminal_outcome(
+            OriginId::new("root-origin"),
+            &reference,
+            TerminalStatus::Failed,
+            Some(format!("rename failed for {private_path}")),
+        );
+        let mut broker_wire = Vec::new();
+        crate::coordination::protocol::write_json_line(
+            &mut broker_wire,
+            &WireMessage::TerminalOutcome(outcome),
+        )
+        .unwrap();
+        assert!(
+            !String::from_utf8(broker_wire)
+                .unwrap()
+                .contains(private_path)
+        );
+
+        reference.publish_paths = true;
+        let normal = terminal_outcome(
+            OriginId::new("normal-origin"),
+            &reference,
+            TerminalStatus::Failed,
+            Some(private_path.to_string()),
+        );
+        assert_eq!(normal.reason.as_deref(), Some(private_path));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_invoking_user_path_proceeds_unprotected_without_path_publication() {
+        let (root, mut app, plan) = prepared_rename("private-path");
+        app.finish_preflight(
+            pending(plan),
+            PreflightVerdict::UnableToCheck {
+                connection_id: ConnectionId::new("elevated-relay"),
+                path: NativePath::new(root.join("root-only")).unwrap(),
+                reason: "invoking user cannot inspect an operation path".into(),
+            },
+        );
+
+        assert!(!root.join("old").exists());
+        assert!(root.join("new").exists());
+        assert!(app.status.contains(UNPROTECTED_WARNING));
+
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn ordinary_unable_to_check_still_aborts() {
+        let (root, mut app, plan) = prepared_rename("peer-unable");
+        app.finish_preflight(
+            pending(plan),
+            PreflightVerdict::UnableToCheck {
+                connection_id: ConnectionId::new("peer"),
+                path: NativePath::new(root.join("old")).unwrap(),
+                reason: "cannot inspect".into(),
+            },
+        );
+
+        assert!(root.join("old").exists());
+        assert!(!root.join("new").exists());
+        assert!(!app.status.contains(UNPROTECTED_WARNING));
+
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
     }
 }
