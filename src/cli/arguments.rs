@@ -15,6 +15,7 @@ const PORTAL_USAGE: &str = "Usage: elio portal <COMMAND>";
 #[derive(Debug)]
 pub(super) enum Action {
     Run(Options),
+    IpcRelay,
     Help(HelpTopic),
     Version,
     ShellIntegration(ShellIntegrationCommand),
@@ -32,6 +33,7 @@ pub(super) fn parse(args: impl IntoIterator<Item = String>) -> Result<Action> {
     }
 
     match args.as_slice() {
+        [arg] if arg == "--internal-ipc-relay" => return Ok(Action::IpcRelay),
         [arg] if arg == "--internal-user-fs-helper" => return Ok(Action::UserFsHelper),
         [arg] if arg == "--portal-service" => return Ok(Action::PortalService),
         [arg, socket_flag, socket] if arg == "--portal-chooser" && socket_flag == "--socket" => {
