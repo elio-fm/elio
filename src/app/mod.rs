@@ -1,4 +1,5 @@
 mod actions;
+mod coordination;
 mod directory_counts;
 mod job_results;
 pub(crate) mod preview;
@@ -12,6 +13,7 @@ mod tests;
 
 #[cfg(test)]
 pub(crate) use self::actions::open_with::FallbackOpenOutcome;
+pub(crate) use self::coordination::CoordinationState;
 #[cfg(test)]
 pub(crate) use self::directory_counts::DIRECTORY_ITEM_COUNT_IDLE_DELAY;
 #[cfg(test)]

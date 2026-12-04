@@ -505,6 +505,7 @@ fn run_app(
         ChooserLaunch::None => {}
     }
     app.refresh_git_branch();
+    app.enable_coordination();
 
     // Enable terminal image previews. Detection handles the current policy:
     // Kitty, Ghostty, Warp, WezTerm, iTerm2, and Konsole auto-enable supported
@@ -566,6 +567,9 @@ fn run_app(
         // Only the cosmetic per-second relative-time tick (above) and the poll
         // cadence below stay focus-dependent.
         if app.process_background_jobs() {
+            dirty = true;
+        }
+        if app.process_coordination_notifications() {
             dirty = true;
         }
 

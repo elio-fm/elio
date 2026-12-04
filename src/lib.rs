@@ -88,6 +88,12 @@ pub fn run_with_options(options: RunOptions) -> Result<()> {
     run_with_startup_options(options, None, false, None, None, None, None).map(|_| ())
 }
 
+/// Runs the versioned JSON-lines bridge for local editor integrations.
+#[doc(hidden)]
+pub fn run_coordination_cli() -> Result<()> {
+    coordination::run_cli()
+}
+
 #[doc(hidden)]
 pub fn run_coordination_relay() -> Result<()> {
     #[cfg(unix)]

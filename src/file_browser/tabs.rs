@@ -1,5 +1,5 @@
 use super::FileBrowserState;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The number of simultaneously open browser tabs is deliberately bounded so
 /// that every tab can keep its own directory view and watcher state.
@@ -134,5 +134,164 @@ impl BrowserTabs {
         }
         let index = (self.active as isize + delta).rem_euclid(len as isize) as usize;
         self.activate(active, index)
+    }
+    pub(crate) fn apply_coordination_change(
+        &mut self,
+        source: &Path,
+        destination: Option<&Path>,
+        subtree: bool,
+    ) {
+        for browser in self.tabs.iter_mut().flatten() {
+            if let Some(destination) = destination {
+                rebase_paths(browser, source, destination, subtree);
+            } else {
+                if subtree
+                    && path_matches(&browser.cwd, source, true)
+                    && let Some(parent) = source.parent().and_then(nearest_existing_directory)
+                {
+                    browser.cwd = parent.to_path_buf();
+                }
+                discard_paths(browser, |path| path_matches(path, source, subtree));
+            }
+        }
+    }
+
+    pub(crate) fn invalidate_coordination(&mut self, roots: &[PathBuf]) {
+        if roots.is_empty() {
+            for browser in self.tabs.iter_mut().flatten() {
+                if !browser.cwd.is_dir()
+                    && let Some(parent) = browser.cwd.parent().and_then(nearest_existing_directory)
+                {
+                    browser.cwd = parent.to_path_buf();
+                }
+                discard_paths(browser, |path| !path.exists());
+            }
+            return;
+        }
+
+        for browser in self.tabs.iter_mut().flatten() {
+            if let Some(parent) = browser.current_directory_escape_for_paths(roots) {
+                browser.cwd = parent;
+            }
+            discard_paths(browser, |path| {
+                roots.iter().any(|root| path_matches(path, root, true))
+            });
+        }
+    }
+}
+
+fn nearest_existing_directory(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|ancestor| ancestor.is_dir())
+}
+
+fn path_matches(path: &Path, source: &Path, subtree: bool) -> bool {
+    path == source || subtree && path.starts_with(source)
+}
+
+fn rebase_path(path: PathBuf, source: &Path, destination: &Path, subtree: bool) -> PathBuf {
+    if !path_matches(&path, source, subtree) {
+        return path;
+    }
+    destination.join(
+        path.strip_prefix(source)
+            .expect("matching paths have the source prefix"),
+    )
+}
+
+fn rebase_optional_path(
+    path: &mut Option<PathBuf>,
+    source: &Path,
+    destination: &Path,
+    subtree: bool,
+) {
+    if let Some(current) = path.take() {
+        *path = Some(rebase_path(current, source, destination, subtree));
+    }
+}
+
+fn rebase_paths(browser: &mut FileBrowserState, source: &Path, destination: &Path, subtree: bool) {
+    browser.cwd = rebase_path(
+        std::mem::take(&mut browser.cwd),
+        source,
+        destination,
+        subtree,
+    );
+    for entry in browser
+        .directory_history
+        .back
+        .iter_mut()
+        .chain(&mut browser.directory_history.forward)
+    {
+        entry.cwd = rebase_path(std::mem::take(&mut entry.cwd), source, destination, subtree);
+        rebase_optional_path(&mut entry.selected_path, source, destination, subtree);
+    }
+
+    if browser.directory_view_memory.iter().any(|(cwd, view)| {
+        path_matches(cwd, source, subtree)
+            || view
+                .selected_path
+                .as_deref()
+                .is_some_and(|path| path_matches(path, source, subtree))
+    }) {
+        browser.directory_view_memory = std::mem::take(&mut browser.directory_view_memory)
+            .into_iter()
+            .map(|(cwd, mut view)| {
+                rebase_optional_path(&mut view.selected_path, source, destination, subtree);
+                (rebase_path(cwd, source, destination, subtree), view)
+            })
+            .collect();
+    }
+
+    if browser
+        .selected_paths
+        .iter()
+        .any(|path| path_matches(path, source, subtree))
+    {
+        browser
+            .selected_paths
+            .remap(|path| Some(rebase_path(path, source, destination, subtree)));
+    }
+}
+
+fn discard_paths(browser: &mut FileBrowserState, mut should_discard: impl FnMut(&Path) -> bool) {
+    for history in [
+        &mut browser.directory_history.back,
+        &mut browser.directory_history.forward,
+    ] {
+        history.retain_mut(|entry| {
+            if should_discard(&entry.cwd) {
+                return false;
+            }
+            if entry
+                .selected_path
+                .as_deref()
+                .is_some_and(&mut should_discard)
+            {
+                entry.selected_path = None;
+            }
+            true
+        });
+    }
+    browser.directory_view_memory.retain(|cwd, view| {
+        if should_discard(cwd) {
+            return false;
+        }
+        if view
+            .selected_path
+            .as_deref()
+            .is_some_and(&mut should_discard)
+        {
+            view.selected_path = None;
+        }
+        true
+    });
+    if browser
+        .selected_paths
+        .iter()
+        .any(|path| should_discard(path))
+    {
+        browser
+            .selected_paths
+            .remap(|path| (!should_discard(&path)).then_some(path));
     }
 }
