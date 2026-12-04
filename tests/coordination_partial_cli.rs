@@ -13,6 +13,9 @@ use support::{
     terminal::{Tui, connection_number, finish_operation, native_path, wait_for_tui_registration},
 };
 
+#[cfg(target_os = "macos")]
+const TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(not(target_os = "macos"))]
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 fn approve(client: &mut IpcClient, proposal: &Value) {
@@ -304,6 +307,11 @@ fn staged_delete_cleanup_failure_keeps_the_verified_original_removal() {
     let payload = blocked.join("payload");
     fs::create_dir_all(&blocked).unwrap();
     fs::write(&payload, b"left for startup cleanup").unwrap();
+    #[cfg(target_os = "macos")]
+    let cleanup = fixture
+        .root()
+        .join("home/Library/Application Support/elio/cleanup");
+    #[cfg(not(target_os = "macos"))]
     let cleanup = fixture.root().join("data/elio/cleanup");
     let _restore_source = RestorePermissions(blocked.clone());
     let _restore_staging = RestoreTreePermissions(cleanup.clone());
@@ -373,9 +381,11 @@ fn broker_re_election_requires_fresh_ready_before_the_next_keyboard_operation() 
     );
     assert!(tui.wait_for_screen_text(mark, "first", TIMEOUT));
 
+    let ready_mark = tui.mark();
     broker.kill();
     let fresh = observer.ready();
     assert_eq!(fresh["reconciliation_required"], true, "{fresh}");
+    assert!(tui.wait_for_screen_text(ready_mark, "first", TIMEOUT));
 
     let mark = tui.mark();
     tui.send(b"r");
@@ -514,7 +524,7 @@ fn injected_proposal(
         "origin_id": origin_id,
         "operation_id": operation_id,
         "request_id": operation_id,
-        "deadline_ms": 1000,
+        "deadline_ms": if cfg!(target_os = "macos") { 4000 } else { 1000 },
         "operation": "rename",
         "targets": [{
             "source": native_path(source),

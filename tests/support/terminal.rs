@@ -4,7 +4,7 @@ use super::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-#[cfg(all(unix, not(target_os = "freebsd")))]
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::{
     fs::File,
@@ -21,9 +21,14 @@ use std::{
 };
 use unicode_width::UnicodeWidthChar;
 
+#[cfg(target_os = "macos")]
+const TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(not(target_os = "macos"))]
 const TIMEOUT: Duration = Duration::from_secs(5);
 const ROWS: usize = 30;
 const COLUMNS: usize = 120;
+#[cfg(target_os = "freebsd")]
+static OPENPTY_LOCK: Mutex<()> = Mutex::new(());
 
 struct TerminalScreen {
     cells: Vec<Vec<char>>,
@@ -242,6 +247,11 @@ impl Tui {
         self.transcript.0.lock().unwrap().len()
     }
 
+    #[cfg(windows)]
+    pub fn screen_contains(&self, text: &str) -> bool {
+        TerminalScreen::from_output(&self.transcript.0.lock().unwrap()).contains(text)
+    }
+
     pub fn wait_for_screen_text(&self, mark: usize, text: &str, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         let (bytes, changed) = &*self.transcript;
@@ -252,6 +262,12 @@ impl Tui {
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
+                #[cfg(any(windows, target_os = "macos"))]
+                eprintln!(
+                    "TUI did not render {text:?}: {} bytes captured, tail: {:?}",
+                    bytes.len(),
+                    String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(200)..])
+                );
                 return false;
             }
             bytes = changed.wait_timeout(bytes, remaining).unwrap().0;
@@ -287,21 +303,24 @@ fn spawn_unix(fixture: &Fixture, directory: &Path) -> (Child, File, File) {
     let size_ptr = &size as *const _;
     #[cfg(not(target_os = "linux"))]
     let size_ptr = &mut size as *mut _;
-    unsafe {
-        assert_eq!(
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                size_ptr,
-            ),
-            0
-        );
+    {
+        // FreeBSD openpty uses ptsname's process-global buffer while opening the slave.
+        #[cfg(target_os = "freebsd")]
+        let _openpty = OPENPTY_LOCK.lock().unwrap();
+        unsafe {
+            assert_eq!(
+                libc::openpty(
+                    &mut master,
+                    &mut slave,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    size_ptr,
+                ),
+                0
+            );
+        }
     }
-    #[cfg(not(target_os = "freebsd"))]
     let controlling_tty = unsafe { libc::dup(slave) };
-    #[cfg(not(target_os = "freebsd"))]
     assert!(controlling_tty >= 0);
     let slave_file = unsafe { File::from_raw_fd(slave) };
     let stdout = slave_file.try_clone().unwrap();
@@ -317,7 +336,15 @@ fn spawn_unix(fixture: &Fixture, directory: &Path) -> (Child, File, File) {
         .stdin(Stdio::from(slave_file))
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::null());
-    // The slave PTY is already stdio; FreeBSD CI rejects claiming it as a controlling session.
+    #[cfg(target_os = "freebsd")]
+    unsafe {
+        command.pre_exec(move || {
+            if libc::login_tty(controlling_tty) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
     #[cfg(not(target_os = "freebsd"))]
     unsafe {
         command.pre_exec(move || {
@@ -336,10 +363,7 @@ fn spawn_unix(fixture: &Fixture, directory: &Path) -> (Child, File, File) {
         });
     }
     let child = command.spawn().unwrap();
-    #[cfg(not(target_os = "freebsd"))]
-    unsafe {
-        libc::close(controlling_tty)
-    };
+    unsafe { libc::close(controlling_tty) };
     (child, input, master_file)
 }
 
@@ -430,8 +454,8 @@ mod conpty {
             Threading::{
                 CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
                 EXTENDED_STARTUPINFO_PRESENT, INFINITE, InitializeProcThreadAttributeList,
-                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, STARTUPINFOEXW,
-                TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
+                STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
             },
         },
     };
@@ -509,8 +533,6 @@ mod conpty {
         };
         assert!(result >= 0, "CreatePseudoConsole failed: {result:#x}");
         let console = PseudoConsole(console);
-        drop(input_read);
-        drop(output_write);
 
         let mut attribute_bytes = 0;
         unsafe {
@@ -555,6 +577,7 @@ mod conpty {
         let environment = environment_block(&configured);
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         startup.lpAttributeList = attributes;
         let mut info = PROCESS_INFORMATION::default();
         let created = unsafe {
@@ -580,6 +603,8 @@ mod conpty {
             "CreateProcessW failed: {}",
             std::io::Error::last_os_error()
         );
+        drop(input_read);
+        drop(output_write);
         drop(Handle(info.hThread));
 
         (

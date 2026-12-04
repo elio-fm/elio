@@ -303,6 +303,12 @@ impl App {
 
     fn invalidate_active_tab_work(&mut self) {
         self.file_browser.invalidate_pending_background_work();
+        #[cfg(windows)]
+        if let Some(watcher) = self.file_browser.directory_runtime.watch.as_mut() {
+            use notify::Watcher as _;
+            // notify drops watches asynchronously; unwatch closes the directory handle first.
+            let _ = watcher.unwatch(&self.file_browser.cwd);
+        }
         self.job_scheduler.cancel_directory_fingerprints();
         self.job_scheduler.cancel_directory_stats();
         self.cancel_folder_sizes();
