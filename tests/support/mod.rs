@@ -1,5 +1,8 @@
 #[allow(dead_code)]
 pub mod coordination;
+#[allow(dead_code)]
+#[cfg(any(unix, windows))]
+pub mod terminal;
 
 use std::{
     path::PathBuf,

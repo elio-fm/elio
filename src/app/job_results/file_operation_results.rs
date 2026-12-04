@@ -142,9 +142,13 @@ impl App {
     }
 
     pub(super) fn apply_trash_job_result(&mut self, build: TrashBuild) -> bool {
-        if let Err(error) = self.coordinated_trash_result(&build) {
-            self.status = format!("Could not publish delete outcome: {error}");
-        }
+        let coordinated_status = match self.coordinated_trash_result(&build) {
+            Ok(status) => status,
+            Err(error) => {
+                self.status = format!("Could not publish delete outcome: {error}");
+                None
+            }
+        };
         if !self.file_operations.trash_job_is_current(build.token) {
             return false;
         }
@@ -153,7 +157,7 @@ impl App {
             let source_cwd = completion
                 .source_cwd
                 .unwrap_or_else(|| self.file_browser.cwd.clone());
-            let status = build.status.unwrap_or_default();
+            let status = coordinated_status.unwrap_or_else(|| build.status.unwrap_or_default());
             if let Some(paths) = completion.duplicate_targets.as_ref() {
                 self.remove_duplicate_paths(paths);
             }

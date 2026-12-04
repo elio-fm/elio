@@ -841,16 +841,19 @@ impl App {
         }
     }
 
-    pub(crate) fn coordinated_trash_result(&mut self, build: &TrashBuild) -> anyhow::Result<()> {
+    pub(crate) fn coordinated_trash_result(
+        &mut self,
+        build: &TrashBuild,
+    ) -> anyhow::Result<Option<String>> {
         if !build.done {
-            return Ok(());
+            return Ok(None);
         }
         let reference = self
             .coordination
             .as_mut()
             .and_then(|state| state.trash_jobs.remove(&build.token));
         let Some(reference) = reference else {
-            return Ok(());
+            return Ok(None);
         };
         for committed in &build.committed {
             let source = NativePath::new(committed.source.clone())?;
@@ -885,7 +888,14 @@ impl App {
             .then(|| build.status.clone())
             .flatten();
         self.terminal(&reference, status, reason);
-        Ok(())
+        Ok((!reference.publish_paths
+            || self.coordination.as_ref().is_some_and(|state| !state.ready))
+        .then(|| {
+            self.status_after_unprotected_operation(
+                build.status.clone().unwrap_or_default(),
+                Some(&reference),
+            )
+        }))
     }
 
     fn uncertain(&mut self, reference: &OperationRef, roots: &[PathBuf]) -> anyhow::Result<()> {
