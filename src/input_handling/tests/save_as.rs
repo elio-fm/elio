@@ -96,6 +96,19 @@ fn save_as_editing_handles_unicode_and_single_line_paste() {
     let state = app.chooser.save_as().unwrap();
     assert_eq!(state.input(), "résumé café ignored");
     assert_eq!(state.cursor_col(), state.input().chars().count());
+    app.handle_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('a'),
+        KeyModifiers::CONTROL,
+    )))
+    .unwrap();
+    app.handle_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('f'),
+        KeyModifiers::CONTROL,
+    )))
+    .unwrap();
+    let state = app.chooser.save_as().unwrap();
+    assert_eq!(state.input(), "résumé café ignored");
+    assert_eq!(state.cursor_col(), 1);
     cleanup_app_temp_root(app, root);
 }
 

@@ -9,6 +9,11 @@ impl App {
             self.status.clear();
             return Ok(());
         }
+        let Some(key) =
+            crate::config::key_bindings().prompt_key(key, crate::config::KeyContext::FuzzyFinder)
+        else {
+            return Ok(());
+        };
         match key.code {
             KeyCode::Enter => self.confirm_search_selection()?,
             KeyCode::Tab if key.modifiers.is_empty() => self.toggle_search_scope()?,
@@ -22,26 +27,26 @@ impl App {
                     search.move_cursor_to_next_word();
                 }
             }
-            KeyCode::Left => {
+            KeyCode::Left if key.modifiers.is_empty() => {
                 if let Some(search) = &mut self.fuzzy_finder.search {
                     search.move_cursor(-1);
                 }
             }
-            KeyCode::Right => {
+            KeyCode::Right if key.modifiers.is_empty() => {
                 if let Some(search) = &mut self.fuzzy_finder.search {
                     search.move_cursor(1);
                 }
             }
-            KeyCode::Up => self.move_search_selection(-1),
-            KeyCode::Down => self.move_search_selection(1),
+            KeyCode::Up if key.modifiers.is_empty() => self.move_search_selection(-1),
+            KeyCode::Down if key.modifiers.is_empty() => self.move_search_selection(1),
             KeyCode::PageUp => self.page_search(-1),
             KeyCode::PageDown => self.page_search(1),
-            KeyCode::Home => {
+            KeyCode::Home if key.modifiers.is_empty() => {
                 if let Some(search) = &mut self.fuzzy_finder.search {
                     search.move_cursor_to(0);
                 }
             }
-            KeyCode::End => {
+            KeyCode::End if key.modifiers.is_empty() => {
                 if let Some(search) = &mut self.fuzzy_finder.search {
                     search.move_cursor_to_end();
                 }

@@ -7,6 +7,7 @@ use crate::{
         scrollbars::{ScrollbarContext, ScrollbarSpec, render_overlay_scrollbar},
     },
 };
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -15,6 +16,8 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
 };
 use unicode_width::UnicodeWidthStr;
+
+const LEFT_SECTION_COUNT: usize = 5;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum HelpMode {
@@ -43,10 +46,22 @@ pub(in crate::ui) fn render_help_overlay(
 
     let navigation_entries = navigation_entries(&keys);
     let tab_entries = tab_entries(&keys);
+    let search_tab = KeyEvent::from(KeyCode::Tab);
+    let search_scope_key =
+        if !kb.matches_cancel_key(search_tab) && !kb.matches_paste_item_key(search_tab) {
+            "Tab (in search)"
+        } else {
+            ""
+        };
     let search_entries = entries([
         keys.action(&kb.search_folders, "search folders"),
         keys.action(&kb.search_files, "search files"),
-        e("Tab (in search)", "switch files/folders"),
+        e(search_scope_key, "switch files/folders"),
+        entry(kb.fuzzy_next_result.to_string(), "next fuzzy result"),
+        entry(
+            kb.fuzzy_previous_result.to_string(),
+            "previous fuzzy result",
+        ),
         keys.action(&kb.find_duplicates, "find duplicates"),
         keys.action(&kb.zoxide, "zoxide history"),
     ]);
@@ -104,6 +119,15 @@ pub(in crate::ui) fn render_help_overlay(
         HelpSection {
             title: "Navigation",
             entries: navigation_entries,
+        },
+        HelpSection {
+            title: "Text Editing",
+            entries: entries([
+                entry(kb.text_cursor_start.to_string(), "start of line"),
+                entry(kb.text_cursor_end.to_string(), "end of line"),
+                entry(kb.text_cursor_left.to_string(), "cursor left"),
+                entry(kb.text_cursor_right.to_string(), "cursor right"),
+            ]),
         },
         HelpSection {
             title: "Mouse",
@@ -204,6 +228,7 @@ fn render_wide_help(
 ) {
     state.help_scroll_max = 0;
     state.help_rows_visible = body.height as usize;
+    let (left, right) = sections.split_at(LEFT_SECTION_COUNT);
     let cols = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
@@ -214,7 +239,7 @@ fn render_wide_help(
         .split(body);
 
     frame.render_widget(
-        Paragraph::new(help_column_lines(cols[0].width, &sections[..4], palette))
+        Paragraph::new(help_column_lines(cols[0].width, left, palette))
             .style(Style::default().bg(palette.chrome_alt).fg(palette.text))
             .wrap(Wrap { trim: false }),
         cols[0],
@@ -231,7 +256,7 @@ fn render_wide_help(
     );
 
     frame.render_widget(
-        Paragraph::new(help_column_lines(cols[2].width, &sections[4..], palette))
+        Paragraph::new(help_column_lines(cols[2].width, right, palette))
             .style(Style::default().bg(palette.chrome_alt).fg(palette.text))
             .wrap(Wrap { trim: false }),
         cols[2],
@@ -239,10 +264,11 @@ fn render_wide_help(
 }
 
 fn wide_help_fits(body: Rect, sections: &[HelpSection], palette: Palette) -> bool {
-    if body.width < 88 || sections.len() < 5 {
+    if body.width < 88 || sections.len() <= LEFT_SECTION_COUNT {
         return false;
     }
 
+    let (left, right) = sections.split_at(LEFT_SECTION_COUNT);
     let cols = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
@@ -251,8 +277,8 @@ fn wide_help_fits(body: Rect, sections: &[HelpSection], palette: Palette) -> boo
             Constraint::Length(45),
         ])
         .split(body);
-    let left_lines = help_column_lines(cols[0].width, &sections[..4], palette).len();
-    let right_lines = help_column_lines(cols[2].width, &sections[4..], palette).len();
+    let left_lines = help_column_lines(cols[0].width, left, palette).len();
+    let right_lines = help_column_lines(cols[2].width, right, palette).len();
 
     left_lines.max(right_lines) <= body.height as usize
 }
@@ -310,8 +336,9 @@ fn flowing_help_lines(
     sections: &[HelpSection],
     palette: Palette,
 ) -> Vec<Line<'static>> {
-    if width >= 70 && sections.len() >= 5 {
-        return two_column_help_lines(width, &sections[..4], &sections[4..], palette);
+    if width >= 70 && sections.len() > LEFT_SECTION_COUNT {
+        let (left, right) = sections.split_at(LEFT_SECTION_COUNT);
+        return two_column_help_lines(width, left, right, palette);
     }
     help_column_lines(width, sections, palette)
 }
