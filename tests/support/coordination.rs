@@ -28,7 +28,7 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn new() -> Self {
-        let root = temp_path("coordination");
+        let root = temp_path("coord");
         #[cfg(target_os = "macos")]
         let root = PathBuf::from("/private/tmp").join(root.file_name().unwrap());
         #[cfg(windows)]

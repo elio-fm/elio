@@ -567,13 +567,13 @@ fn duplicate_is_ignored_after_re_election_and_sequence_gap_rescans_instead_of_na
     let other = fixture.root().join("event-other");
     fs::create_dir(&view).unwrap();
     fs::create_dir(&other).unwrap();
-    let seed_source = view.join("a");
-    let seed_destination = view.join("b");
+    let seed_source = view.join("before-seed-event");
+    let seed_destination = view.join("after-seed-event");
     fs::write(&seed_source, b"seed").unwrap();
     fs::write(other.join("other-marker"), b"other").unwrap();
     let mut tui = Tui::spawn(&fixture, &view);
     wait_for_tui_registration(&fixture, connection);
-    assert!(tui.wait_for_screen_text(0, "a", TIMEOUT));
+    assert!(tui.wait_for_screen_text(0, "before-seed-event", TIMEOUT));
 
     let origin_id = "injected-origin";
     let event_id = "stable-event";
@@ -607,7 +607,7 @@ fn duplicate_is_ignored_after_re_election_and_sequence_gap_rescans_instead_of_na
     assert_eq!(observer.wait_for("verified_event")["event_id"], event_id);
     send_injected_terminal(&mut producer, origin_id, "seed-operation");
     observer.wait_for("terminal_outcome");
-    assert!(tui.wait_for_screen_text(0, "b", TIMEOUT));
+    assert!(tui.wait_for_screen_text(0, "after-seed-event", TIMEOUT));
 
     broker.kill();
     drop(producer);
@@ -616,8 +616,8 @@ fn duplicate_is_ignored_after_re_election_and_sequence_gap_rescans_instead_of_na
 
     let mark = tui.mark();
     tui.send(b"r");
-    assert!(tui.wait_for_screen_text(mark, "Rename \"b\"", TIMEOUT));
-    tui.send(b"\x7fc\r");
+    assert!(tui.wait_for_screen_text(mark, "Rename \"after-seed-event\"", TIMEOUT));
+    tui.send(b"-renamed\r");
     let after_election = observer.wait_for("proposal");
     approve(&mut observer, &after_election);
     let (_, terminal) = finish_operation(&observer, &after_election["operation_id"]);
@@ -692,6 +692,6 @@ fn duplicate_is_ignored_after_re_election_and_sequence_gap_rescans_instead_of_na
         !tui.wait_for_screen_text(gap_mark, "other-marker", Duration::from_millis(300)),
         "gapped event was applied as navigation instead of reconciled"
     );
-    assert!(view.join("c").is_file());
+    assert!(view.join("after-seed-event-renamed").is_file());
     assert!(other.join("other-marker").is_file());
 }
