@@ -494,6 +494,68 @@ fn delayed_system_clipboard_text_survives_passive_mouse_movement() {
 }
 
 #[test]
+fn emacs_keys_move_single_rename_cursor_by_character() {
+    let root = temp_path("emacs-rename-cursor");
+    let name = "界猫.txt";
+    fs::write(root.join(name), "draft").unwrap();
+    let mut app = App::new_at(root.clone()).unwrap();
+    wait_for_directory_load(&mut app);
+    app.handle_event(Event::Key(KeyCode::Char('r').into()))
+        .unwrap();
+    assert!(app.file_operations.rename_is_open());
+
+    for (ch, expected_col) in [('a', 0), ('b', 0), ('f', 1), ('b', 0), ('e', 6), ('f', 6)] {
+        app.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Char(ch),
+            KeyModifiers::CONTROL,
+        )))
+        .unwrap();
+        assert_eq!(app.file_operations.rename_cursor_col(), expected_col);
+        assert_eq!(app.file_operations.rename_input(), name);
+    }
+
+    cleanup_app_temp_root(app, root);
+}
+
+#[test]
+fn emacs_keys_move_within_the_active_create_and_bulk_rename_line() {
+    let root = temp_path("emacs-multiline-cursor");
+    let first = root.join("first.txt");
+    let second = root.join("second.txt");
+    fs::write(&first, "").unwrap();
+    fs::write(&second, "").unwrap();
+    let mut app = App::new_at(root.clone()).unwrap();
+    wait_for_directory_load(&mut app);
+    let ctrl = |ch| Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));
+
+    app.handle_event(Event::Key(KeyCode::Char('a').into()))
+        .unwrap();
+    app.handle_event(Event::Paste("first\n界猫".into()))
+        .unwrap();
+    for (ch, expected_col) in [('a', 0), ('f', 1), ('e', 2), ('b', 1)] {
+        app.handle_event(ctrl(ch)).unwrap();
+        assert_eq!(app.file_operations.create_cursor_line(), 1);
+        assert_eq!(app.file_operations.create_cursor_col(), expected_col);
+        assert_eq!(app.file_operations.create_line(1), "界猫");
+    }
+    app.handle_event(Event::Key(KeyCode::Esc.into())).unwrap();
+
+    app.handle_event(ctrl('a')).unwrap();
+    assert_eq!(app.file_browser.selected_paths.len(), 2);
+    app.handle_event(Event::Key(KeyCode::Char('r').into()))
+        .unwrap();
+    app.handle_event(Event::Key(KeyCode::Down.into())).unwrap();
+    for (ch, expected_col) in [('a', 0), ('f', 1), ('e', 10), ('b', 9)] {
+        app.handle_event(ctrl(ch)).unwrap();
+        assert_eq!(app.file_operations.bulk_rename_cursor_line(), 1);
+        assert_eq!(app.file_operations.bulk_rename_cursor_col(), expected_col);
+        assert_eq!(app.file_operations.bulk_rename_new_name(1), "second.txt");
+    }
+
+    cleanup_app_temp_root(app, root);
+}
+
+#[test]
 fn pasted_text_updates_rename_prompt_at_cursor() {
     let root = temp_path("paste-rename");
     fs::write(root.join("report.txt"), "draft").expect("failed to write report");

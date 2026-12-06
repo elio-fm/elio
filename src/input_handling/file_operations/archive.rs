@@ -219,6 +219,11 @@ impl App {
             return Ok(());
         }
 
+        let Some(key) =
+            crate::config::key_bindings().prompt_key(key, crate::config::KeyContext::TextInput)
+        else {
+            return Ok(());
+        };
         match key.code {
             KeyCode::Enter if key.modifiers == KeyModifiers::NONE => self.confirm_archive_create(),
             KeyCode::Char('p' | 'P')
@@ -422,6 +427,11 @@ impl App {
             return Ok(());
         }
 
+        let Some(key) =
+            crate::config::key_bindings().prompt_key(key, crate::config::KeyContext::TextInput)
+        else {
+            return Ok(());
+        };
         if key.modifiers == KeyModifiers::ALT && matches!(key.code, KeyCode::Char('v' | 'V')) {
             self.file_operations.toggle_archive_password_visibility();
             return Ok(());

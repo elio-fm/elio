@@ -37,6 +37,11 @@ impl App {
             }
             return;
         }
+        let Some(key) =
+            crate::config::key_bindings().prompt_key(key, crate::config::KeyContext::TextInput)
+        else {
+            return;
+        };
         let control = key.modifiers.contains(KeyModifiers::CONTROL)
             && !key.modifiers.contains(KeyModifiers::ALT);
         let alt = key.modifiers.contains(KeyModifiers::ALT)

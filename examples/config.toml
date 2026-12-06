@@ -182,6 +182,21 @@
 # restore_from_trash   = "r"
 # search_folders       = "f"
 # search_files         = "ctrl+f"
+
+# Fuzzy finder result navigation. Each override replaces the full list.
+# Prompt shortcuts can use Ctrl/Alt combinations, arrows, and F1–F12.
+# Plain Enter and Tab are reserved for prompt controls.
+# Bare digits, letters, and Space are reserved for typing.
+# The active cancel and paste_item bindings take priority in prompts.
+# fuzzy_previous_result = ["up", "ctrl+p"]
+# fuzzy_next_result     = ["down", "ctrl+n"]
+
+# Cursor movement in editable prompts is independent of browser navigation.
+# text_cursor_start     = ["home", "ctrl+a"]
+# text_cursor_end       = ["end", "ctrl+e"]
+# text_cursor_left      = ["left", "ctrl+b"]
+# text_cursor_right     = ["right", "ctrl+f"]
+
 # find_duplicates      = "alt+d"
 # zoxide               = "z"
 # shell                = "!"

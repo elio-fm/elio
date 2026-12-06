@@ -47,6 +47,11 @@ impl App {
             return Ok(());
         }
 
+        let Some(key) =
+            crate::config::key_bindings().prompt_key(key, crate::config::KeyContext::TextInput)
+        else {
+            return Ok(());
+        };
         match key.code {
             KeyCode::Enter => {
                 self.file_browser.local_filter.finish_editing();
@@ -64,10 +69,10 @@ impl App {
                     self.file_browser.local_filter.cursor,
                 );
             }
-            KeyCode::Left => self.move_local_filter_cursor(-1),
-            KeyCode::Right => self.move_local_filter_cursor(1),
-            KeyCode::Home => self.file_browser.local_filter.cursor = 0,
-            KeyCode::End => {
+            KeyCode::Left if key.modifiers.is_empty() => self.move_local_filter_cursor(-1),
+            KeyCode::Right if key.modifiers.is_empty() => self.move_local_filter_cursor(1),
+            KeyCode::Home if key.modifiers.is_empty() => self.file_browser.local_filter.cursor = 0,
+            KeyCode::End if key.modifiers.is_empty() => {
                 self.file_browser.local_filter.cursor =
                     self.file_browser.local_filter.query.chars().count();
             }

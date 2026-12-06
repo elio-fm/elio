@@ -665,10 +665,6 @@ fn help_overlay_keeps_controls_readable_and_drops_auto_reload_row() {
         "expected help overlay to include the View section header, got: {rendered:?}"
     );
     assert!(
-        rendered.contains("toggle grid / list"),
-        "expected help overlay to keep View entries visible, got: {rendered:?}"
-    );
-    assert!(
         !rendered.contains("Double clickopen"),
         "help overlay fused the key and action labels together: {rendered:?}"
     );
@@ -676,6 +672,10 @@ fn help_overlay_keeps_controls_readable_and_drops_auto_reload_row() {
         !rendered.contains("current folder reloads itself"),
         "help overlay should not list auto-reload as a control: {rendered:?}"
     );
+    app.handle_event(Event::Key(KeyCode::Down.into())).unwrap();
+    draw_ui(&mut terminal, &mut app);
+    assert!(buffer_text(terminal.backend().buffer()).contains("toggle grid / list"));
+
     fs::remove_dir_all(root).expect("failed to remove temp root");
 }
 
@@ -748,8 +748,9 @@ fn medium_help_overlay_uses_two_columns_before_scrolling() {
     app.overlays.help = true;
     let mut terminal = Terminal::new(TestBackend::new(92, 37)).expect("terminal should init");
 
-    draw_ui(&mut terminal, &mut app);
-    let rendered = buffer_text(terminal.backend().buffer());
+    let panel = draw_ui(&mut terminal, &mut app).help_panel.unwrap();
+    let buffer = terminal.backend().buffer();
+    let rendered = buffer_text(buffer);
 
     assert!(
         rendered.contains("Navigation") && rendered.contains("File Actions"),
@@ -758,6 +759,24 @@ fn medium_help_overlay_uses_two_columns_before_scrolling() {
     assert!(
         rendered.contains("create file or folder"),
         "right-side actions should be visible before scrolling, got: {rendered:?}"
+    );
+    assert!(rendered.contains("Home/Ctrl+A"));
+    assert!(rendered.contains("End/Ctrl+E"));
+    assert!(rendered.contains("↑/Ctrl+P"));
+
+    let left_column = Rect::new(
+        panel.x + 1,
+        panel.y + 1,
+        panel.width / 2 - 2,
+        panel.height - 2,
+    );
+    let heading = (left_column.y..left_column.bottom())
+        .find(|&y| rect_row_text(buffer, left_column, y).starts_with("Text Editing"))
+        .expect("Text Editing should appear in the left column");
+    assert!(
+        rect_row_text(buffer, left_column, heading - 1)
+            .trim()
+            .is_empty()
     );
 
     fs::remove_dir_all(root).expect("failed to remove temp root");
@@ -903,10 +922,6 @@ fn chooser_help_overlay_uses_chooser_actions_without_changing_esc() {
         "expected chooser help to hide the fully shadowed open-or-enter action, got: {rendered:?}"
     );
     assert!(
-        rendered.contains("cancel chooser"),
-        "expected chooser help to relabel quit as cancellation, got: {rendered:?}"
-    );
-    assert!(
         rendered.contains("Esc"),
         "expected chooser help to keep normal Esc behavior visible, got: {rendered:?}"
     );
@@ -925,6 +940,14 @@ fn chooser_help_overlay_uses_chooser_actions_without_changing_esc() {
     assert!(
         rendered.contains("paste"),
         "expected chooser help to keep paste visible, got: {rendered:?}"
+    );
+
+    app.handle_event(Event::Key(KeyCode::End.into())).unwrap();
+    draw_ui(&mut terminal, &mut app);
+    let rendered = buffer_text(terminal.backend().buffer());
+    assert!(
+        rendered.contains("cancel chooser"),
+        "expected chooser help to relabel quit as cancellation, got: {rendered:?}"
     );
     assert!(
         !rendered.contains("quit without cd"),

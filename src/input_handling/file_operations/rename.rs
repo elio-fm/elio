@@ -191,6 +191,11 @@ impl App {
             return Ok(());
         }
 
+        let Some(key) =
+            crate::config::key_bindings().prompt_key(key, crate::config::KeyContext::TextInput)
+        else {
+            return Ok(());
+        };
         match key.code {
             KeyCode::Enter if key.modifiers == KeyModifiers::NONE => {
                 self.confirm_bulk_rename()?;
@@ -488,6 +493,11 @@ impl App {
             return Ok(());
         }
 
+        let Some(key) =
+            crate::config::key_bindings().prompt_key(key, crate::config::KeyContext::TextInput)
+        else {
+            return Ok(());
+        };
         match key.code {
             KeyCode::Enter if key.modifiers == KeyModifiers::NONE => {
                 self.confirm_rename()?;

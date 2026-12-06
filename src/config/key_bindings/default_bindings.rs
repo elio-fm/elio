@@ -12,6 +12,27 @@ impl Default for KeyBindings {
             cut: KeyList::one('x'),
             paste: KeyList::one('p'),
             paste_item: KeyList(vec![KeySpec::ctrl_char('v')]),
+            text_cursor_left: KeyList(vec![
+                KeySpec::named(NamedKey::Left),
+                KeySpec::ctrl_char('b'),
+            ]),
+            text_cursor_right: KeyList(vec![
+                KeySpec::named(NamedKey::Right),
+                KeySpec::ctrl_char('f'),
+            ]),
+            text_cursor_start: KeyList(vec![
+                KeySpec::named(NamedKey::Home),
+                KeySpec::ctrl_char('a'),
+            ]),
+            text_cursor_end: KeyList(vec![KeySpec::named(NamedKey::End), KeySpec::ctrl_char('e')]),
+            fuzzy_previous_result: KeyList(vec![
+                KeySpec::named(NamedKey::Up),
+                KeySpec::ctrl_char('p'),
+            ]),
+            fuzzy_next_result: KeyList(vec![
+                KeySpec::named(NamedKey::Down),
+                KeySpec::ctrl_char('n'),
+            ]),
             create_archive: KeyList::one('C'),
             extract_archive: KeyList::one('e'),
             symlink_absolute: KeyList::one('-'),
