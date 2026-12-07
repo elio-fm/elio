@@ -80,6 +80,7 @@ impl App {
     }
 
     pub(super) fn apply_paste_job_result(&mut self, build: PasteBuild) -> bool {
+        self.coordinated_paste_result(&build);
         if !self.file_operations.paste_job_is_current(build.token) {
             return false;
         }
@@ -129,8 +130,10 @@ impl App {
                 // directory, defer the reload until that paste finishes.
                 self.status = status;
             }
-            if let Some(request) = self.file_operations.start_next_queued_paste() {
-                self.job_scheduler.submit_paste(request);
+            if let Some(request) = self.file_operations.start_next_queued_paste()
+                && let Err(error) = self.begin_cut_or_copy_paste(request)
+            {
+                self.report_runtime_error("Queued paste failed", &error);
             }
         } else {
             self.file_operations.update_paste_progress(build.completed);

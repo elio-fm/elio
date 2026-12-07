@@ -1,5 +1,4 @@
 use super::FileOperationsState;
-use super::editor_bulk_rename::{BulkRenameConfirmation, confirm_bulk_rename_overlay};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -94,15 +93,12 @@ impl FileOperationsState {
             })
             .unwrap_or_else(|| cwd.to_path_buf())
     }
-
-    pub(crate) fn confirm_bulk_rename(&mut self) -> BulkRenameConfirmation {
-        confirm_bulk_rename_overlay(&mut self.bulk_rename)
-    }
 }
 
 fn bulk_rename_item_from_path(path: PathBuf) -> BulkRenameItem {
     let original_name = path_name(&path);
-    let is_dir = path.is_dir();
+    let is_dir =
+        std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_dir());
     BulkRenameItem {
         path,
         original_name,

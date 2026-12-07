@@ -3,10 +3,7 @@ use crate::background_jobs::job_requests::DuplicateScanRequest;
 use crate::duplicate_finder::DuplicateRow;
 use crate::{file_operations::TrashTarget, filesystem::Entry};
 use anyhow::Result;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 impl App {
     pub(crate) fn open_duplicate_targets(&mut self) -> Result<()> {
@@ -130,11 +127,7 @@ impl App {
             .unwrap_or_default()
     }
 
-    pub(crate) fn confirm_duplicate_rename(
-        &mut self,
-        original_name: String,
-        new_name: String,
-    ) -> Result<()> {
+    pub(crate) fn confirm_duplicate_rename(&mut self) -> Result<()> {
         let Some(old_path) = self.duplicate_focused_path() else {
             self.file_operations.dismiss_rename();
             return Ok(());
@@ -144,36 +137,23 @@ impl App {
             self.status = "Cannot rename items from Trash".to_string();
             return Ok(());
         }
-        if old_path.file_name().and_then(|name| name.to_str()) != Some(original_name.as_str()) {
+        if old_path.file_name().and_then(|name| name.to_str())
+            != Some(self.file_operations.rename_original_name())
+        {
             self.file_operations.dismiss_rename();
             return Ok(());
         }
-        let new_path = old_path
-            .parent()
-            .map(|parent| parent.join(&new_name))
-            .unwrap_or_else(|| PathBuf::from(&new_name));
-        if new_path.exists() {
-            if let Some(r) = self.file_operations.rename_overlay_mut() {
-                r.error = Some(format!("\"{}\" already exists", new_name));
-            }
+        let Some(parent) = old_path.parent().map(Path::to_path_buf) else {
+            self.file_operations.dismiss_rename();
             return Ok(());
-        }
-        if let Err(error) = fs::rename(&old_path, &new_path) {
-            let msg = match error.kind() {
-                std::io::ErrorKind::PermissionDenied => {
-                    format!("Permission denied renaming \"{}\"", original_name)
-                }
-                _ => format!("Could not rename: {error}"),
-            };
-            if let Some(r) = self.file_operations.rename_overlay_mut() {
-                r.error = Some(msg);
-            }
+        };
+        let Some(plan) = self
+            .file_operations
+            .prepare_rename_plan(&parent, Some(old_path))
+        else {
             return Ok(());
-        }
-        self.file_operations.dismiss_rename();
-        self.apply_duplicate_rename_pairs(vec![(old_path, new_path)]);
-        self.status = format!("Renamed \"{}\" → \"{}\"", original_name, new_name);
-        Ok(())
+        };
+        self.begin_coordinated_rename(plan, true)
     }
 }
 

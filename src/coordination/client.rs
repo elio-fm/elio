@@ -27,7 +27,6 @@ const MAX_BACKOFF: Duration = Duration::from_secs(1);
 #[derive(Debug)]
 pub(crate) enum Notice {
     Ready(Ready),
-    #[expect(dead_code)]
     PreflightResult(PreflightResult),
     Proposal(Proposal),
     TerminalOutcome(TerminalOutcome),

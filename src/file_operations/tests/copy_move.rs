@@ -179,6 +179,139 @@ fn external_drop_move_moves_file_to_current_directory() {
     fs::remove_dir_all(&dst_dir).unwrap();
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn move_preserves_non_utf8_filename() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let root = temp_path("move-native-name");
+    let source_dir = root.join("source");
+    let destination = root.join("destination");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&destination).unwrap();
+    let name = std::ffi::OsString::from_vec(b"report-\xff.txt".to_vec());
+    let source = source_dir.join(&name);
+    fs::write(&source, "payload").unwrap();
+
+    let mut app = App::new_at(destination.clone()).unwrap();
+    assert!(
+        app.drop_external_paths(vec![source.clone()], ClipOp::Cut)
+            .unwrap()
+    );
+    wait_for_paste_and_reload(&mut app);
+    assert_eq!(
+        fs::read_to_string(destination.join(name)).unwrap(),
+        "payload"
+    );
+    assert!(!source.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn move_does_not_choose_an_unapproved_destination_after_collision() {
+    let root = temp_path("move-planned-collision");
+    let source_dir = root.join("source");
+    let destination = root.join("destination");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&destination).unwrap();
+    let source = source_dir.join("report.txt");
+    fs::write(&source, "source").unwrap();
+    let mut app = App::new_at(destination.clone()).unwrap();
+    let request = app
+        .file_operations
+        .prepare_drag_and_drop(&destination, vec![source.clone()], ClipOp::Cut)
+        .request
+        .unwrap();
+    fs::write(destination.join("report.txt"), "other").unwrap();
+    assert!(app.job_scheduler.submit_paste(request));
+    wait_for_paste_and_reload(&mut app);
+    assert_eq!(fs::read_to_string(&source).unwrap(), "source");
+    assert_eq!(
+        fs::read_to_string(destination.join("report.txt")).unwrap(),
+        "other"
+    );
+    assert!(!destination.join("report_1.txt").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn moving_equal_basenames_reserves_two_destinations() {
+    let root = temp_path("move-same-name");
+    let first_dir = root.join("first");
+    let second_dir = root.join("second");
+    let destination = root.join("destination");
+    for dir in [&first_dir, &second_dir, &destination] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let first = first_dir.join("report.txt");
+    let second = second_dir.join("report.txt");
+    fs::write(&first, "first").unwrap();
+    fs::write(&second, "second").unwrap();
+
+    let mut app = App::new_at(destination.clone()).unwrap();
+    assert!(
+        app.drop_external_paths(vec![first.clone(), second.clone()], ClipOp::Cut)
+            .unwrap()
+    );
+    wait_for_paste_and_reload(&mut app);
+    assert_eq!(
+        fs::read_to_string(destination.join("report.txt")).unwrap(),
+        "first"
+    );
+    assert_eq!(
+        fs::read_to_string(destination.join("report_1.txt")).unwrap(),
+        "second"
+    );
+    assert!(!first.exists() && !second.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn denied_queued_cut_is_preserved_for_manual_retry() {
+    let root = temp_path("queued-cut-retry");
+    let source_dir = root.join("source");
+    let destination = root.join("destination");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&destination).unwrap();
+    let first = source_dir.join("first.txt");
+    let second = source_dir.join("second.txt");
+    fs::write(&first, "first").unwrap();
+    fs::write(&second, "second").unwrap();
+
+    let mut app = App::new_at(destination.clone()).unwrap();
+    let active = app
+        .file_operations
+        .prepare_drag_and_drop(&destination, vec![first], ClipOp::Yank);
+    assert!(active.request.is_some());
+    let queued =
+        app.file_operations
+            .prepare_drag_and_drop(&destination, vec![second.clone()], ClipOp::Cut);
+    assert!(queued.request.is_none());
+    app.file_operations.finish_paste_job();
+    fs::write(destination.join("second.txt"), "existing").unwrap();
+    let request = app.file_operations.start_next_queued_paste().unwrap();
+    assert!(request.queued);
+    assert_eq!(
+        request.planned_destinations.as_ref().unwrap()[0],
+        Some(destination.join("second_1.txt"))
+    );
+    app.file_operations.abort_paste_preflight(&request);
+    assert!(second.exists());
+    assert!(app.file_operations.paste_progress().is_none());
+    fs::write(destination.join("second_1.txt"), "later").unwrap();
+    let retry = app
+        .file_operations
+        .prepare_paste(&destination)
+        .request
+        .unwrap();
+    assert_eq!(retry.paths, vec![second]);
+    assert!(retry.queued);
+    assert_eq!(
+        retry.planned_destinations.as_ref().unwrap()[0],
+        Some(destination.join("second_2.txt"))
+    );
+    fs::remove_dir_all(root).unwrap();
+}
 #[test]
 fn system_clipboard_paste_and_drag_drop_keep_distinct_origins_and_statuses() {
     let root = temp_path("separate-import-origins");

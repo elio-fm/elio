@@ -1,5 +1,5 @@
 use super::*;
-use crate::file_operations::{ClipOp, PasteOrigin};
+use crate::file_operations::{ClipOp, PasteOrigin, unique_dest};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -40,6 +40,28 @@ struct PasteState {
     closed: bool,
 }
 
+struct PasteRunResult {
+    completed: usize,
+    already_here: usize,
+    errors: Vec<String>,
+    stopped_early: bool,
+    destination_paths: Vec<PathBuf>,
+    committed: Vec<PasteCommit>,
+    uncertain_roots: Vec<PathBuf>,
+}
+
+enum CutMoveError {
+    CopiedSourceRemoval(std::io::Error),
+    Failed(anyhow::Error),
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum PathEntryState {
+    Present,
+    Missing,
+    Unknown,
+}
+
 impl PastePool {
     pub(in crate::background_jobs) fn new(result_tx: mpsc::Sender<JobResult>) -> Self {
         let shared = Arc::new(PasteShared {
@@ -56,7 +78,15 @@ impl PastePool {
         let worker = thread::spawn(move || {
             while let Some(request) = PasteShared::pop(&shared_worker) {
                 PasteShared::set_active(&shared_worker, true);
-                let (completed, already_here, errors, stopped_early, destination_paths) = run_paste(
+                let PasteRunResult {
+                    completed,
+                    already_here,
+                    errors,
+                    stopped_early,
+                    destination_paths,
+                    committed,
+                    uncertain_roots,
+                } = run_paste(
                     &request,
                     &result_tx,
                     &shared_worker.cancelled,
@@ -106,8 +136,11 @@ impl PastePool {
                         token: request.token,
                         completed,
                         done: true,
+                        stopped_early,
                         status: Some(status),
                         destination_paths,
+                        committed,
+                        uncertain_roots,
                     }))
                     .is_err()
                 {
@@ -189,42 +222,59 @@ fn run_paste(
     result_tx: &mpsc::Sender<JobResult>,
     cancelled: &AtomicBool,
     cancel_token: &AtomicU64,
-) -> (usize, usize, Vec<String>, bool, Vec<PathBuf>) {
+) -> PasteRunResult {
+    run_paste_with(request, result_tx, cancelled, cancel_token, move_cut_entry)
+}
+
+fn run_paste_with<F>(
+    request: &PasteRequest,
+    result_tx: &mpsc::Sender<JobResult>,
+    cancelled: &AtomicBool,
+    cancel_token: &AtomicU64,
+    mut move_cut: F,
+) -> PasteRunResult
+where
+    F: FnMut(&Path, &Path, bool) -> std::result::Result<(), CutMoveError>,
+{
     let mut completed = 0usize;
     let mut already_here = 0usize;
     let mut destination_paths = Vec::new();
     let mut errors: Vec<String> = Vec::new();
+    let mut committed = Vec::new();
+    let mut uncertain_roots = Vec::new();
     let mut stopped_early = false;
     // Tracks when we last sent a progress result.  None = never sent, which
     // causes the first update to go through immediately.
     let mut last_progress_at: Option<Instant> = None;
 
-    for src in &request.paths {
+    for (index, src) in request.paths.iter().enumerate() {
         if cancelled.load(Ordering::Relaxed)
             || cancel_token.load(Ordering::Relaxed) == request.token
         {
             stopped_early = true;
             break;
         }
-        let Some(file_name) = src.file_name().and_then(|n| n.to_str()) else {
+        let Some(native_name) = src.file_name() else {
             errors.push(format!("Cannot determine name for {}", src.display()));
             if !send_paste_progress(result_tx, request.token, completed, &mut last_progress_at) {
                 break;
             }
             continue;
         };
-
-        if !path_entry_exists(src) {
-            errors.push(format!("\"{}\" no longer exists", file_name));
-            if !send_paste_progress(result_tx, request.token, completed, &mut last_progress_at) {
-                break;
+        let file_name = native_name.to_string_lossy();
+        let source_metadata = match fs::symlink_metadata(src) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                errors.push(format!("\"{}\" no longer exists: {error}", file_name));
+                if !send_paste_progress(result_tx, request.token, completed, &mut last_progress_at)
+                {
+                    break;
+                }
+                continue;
             }
-            continue;
-        }
-
-        // For cut: same-dir same-name is a no-op, not a move.
+        };
         if request.op == ClipOp::Cut {
-            let natural = request.dest_dir.join(file_name);
+            let natural = request.dest_dir.join(native_name);
             if natural == *src {
                 already_here += 1;
                 if !send_paste_progress(result_tx, request.token, completed, &mut last_progress_at)
@@ -234,8 +284,17 @@ fn run_paste(
                 continue;
             }
         }
-
-        let dest = unique_dest(&request.dest_dir, file_name);
+        let dest = if request.op == ClipOp::Cut {
+            request
+                .planned_destinations
+                .as_ref()
+                .and_then(|paths| paths.get(index))
+                .and_then(Option::as_ref)
+                .expect("cut destination planned before submission")
+                .clone()
+        } else {
+            unique_dest(&request.dest_dir, native_name, None)
+        };
 
         if source_contains_destination(src, &dest) {
             errors.push(format!("\"{}\" cannot be pasted into itself", file_name));
@@ -245,6 +304,16 @@ fn run_paste(
             continue;
         }
 
+        if request.op == ClipOp::Cut && path_entry_exists(&dest) {
+            errors.push(format!(
+                "\"{}\" destination changed after approval",
+                file_name
+            ));
+            if !send_paste_progress(result_tx, request.token, completed, &mut last_progress_at) {
+                break;
+            }
+            continue;
+        }
         let ok = match request.op {
             ClipOp::Yank => match copy_recursive(src, &dest, false) {
                 Ok(()) => true,
@@ -253,37 +322,23 @@ fn run_paste(
                     false
                 }
             },
-            ClipOp::Cut => match fs::rename(src, &dest) {
+            ClipOp::Cut => match move_cut(src, &dest, source_metadata.file_type().is_dir()) {
                 Ok(()) => true,
-                Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-                    match copy_recursive(src, &dest, true) {
-                        Ok(()) => {
-                            let del = if src.is_dir() {
-                                fs::remove_dir_all(src)
-                            } else {
-                                fs::remove_file(src)
-                            };
-                            if let Err(de) = del {
-                                errors.push(format!(
-                                    "\"{}\" was copied but source could not be removed: {de}",
-                                    file_name
-                                ));
-                            }
-                            true
-                        }
-                        Err(ce) => {
-                            let _ = if dest.is_dir() {
-                                fs::remove_dir_all(&dest)
-                            } else {
-                                fs::remove_file(&dest)
-                            };
-                            errors.push(format!("\"{}\" could not be moved: {ce}", file_name));
-                            false
-                        }
-                    }
+                Err(CutMoveError::CopiedSourceRemoval(error)) => {
+                    errors.push(format!(
+                        "\"{}\" was copied but source could not be removed: {error}",
+                        file_name
+                    ));
+                    add_affected_parent_roots(src, &dest, &mut uncertain_roots);
+                    false
                 }
-                Err(e) => {
-                    errors.push(format!("\"{}\" could not be moved: {e}", file_name));
+                Err(CutMoveError::Failed(error)) => {
+                    errors.push(format!("\"{}\" could not be moved: {error}", file_name));
+                    if path_entry_state(src) != PathEntryState::Present
+                        || path_entry_state(&dest) != PathEntryState::Missing
+                    {
+                        add_affected_parent_roots(src, &dest, &mut uncertain_roots);
+                    }
                     false
                 }
             },
@@ -291,7 +346,20 @@ fn run_paste(
 
         if ok {
             completed += 1;
-            destination_paths.push(dest);
+            destination_paths.push(dest.clone());
+            if request.op == ClipOp::Cut {
+                if path_entry_state(src) == PathEntryState::Missing
+                    && path_entry_state(&dest) == PathEntryState::Present
+                {
+                    committed.push(PasteCommit {
+                        source: src.clone(),
+                        destination: dest,
+                        subtree: source_metadata.file_type().is_dir(),
+                    });
+                } else {
+                    add_affected_parent_roots(src, &dest, &mut uncertain_roots);
+                }
+            }
         }
 
         if !send_paste_progress(result_tx, request.token, completed, &mut last_progress_at) {
@@ -299,13 +367,15 @@ fn run_paste(
         }
     }
 
-    (
+    PasteRunResult {
         completed,
         already_here,
         errors,
         stopped_early,
         destination_paths,
-    )
+        committed,
+        uncertain_roots,
+    }
 }
 
 /// Send a throttled intermediate progress result for the paste worker.
@@ -327,43 +397,66 @@ fn send_paste_progress(
                 done: false,
                 status: None,
                 destination_paths: Vec::new(),
+                stopped_early: false,
+                committed: Vec::new(),
+                uncertain_roots: Vec::new(),
             }))
             .is_ok();
     }
     true
 }
 
-/// Return a destination path inside `dir` for an item named `name` that does
-/// not collide with any existing file.
-fn unique_dest(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(name);
-    if !path_entry_exists(&first) {
-        return first;
-    }
-    let base = Path::new(name);
-    let stem = base.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
-    let ext = base.extension().and_then(|s| s.to_str());
-    next_literal_dest(dir, stem, ext)
-}
-
-fn next_literal_dest(dir: &Path, stem: &str, ext: Option<&str>) -> PathBuf {
-    for i in 1u32.. {
-        let path = dir.join(format_copy_name(stem, ext, Some(i)));
-        if !path_entry_exists(&path) {
-            return path;
+fn move_cut_entry(src: &Path, dest: &Path, subtree: bool) -> std::result::Result<(), CutMoveError> {
+    match fs::rename(src, dest) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            move_across_devices_with(src, dest, subtree, remove_source_entry)
         }
+        Err(error) => Err(CutMoveError::Failed(error.into())),
     }
-    dir.join(format_copy_name(stem, ext, None))
 }
 
-fn format_copy_name(stem: &str, ext: Option<&str>, suffix: Option<u32>) -> String {
-    let name = match suffix {
-        Some(index) => format!("{stem}_{index}"),
-        None => stem.to_string(),
+fn move_across_devices_with<F>(
+    src: &Path,
+    dest: &Path,
+    subtree: bool,
+    remove_source: F,
+) -> std::result::Result<(), CutMoveError>
+where
+    F: FnOnce(&Path, bool) -> std::io::Result<()>,
+{
+    if let Err(error) = copy_recursive(src, dest, true) {
+        remove_destination_entry(dest);
+        return Err(CutMoveError::Failed(error));
+    }
+    remove_source(src, subtree).map_err(CutMoveError::CopiedSourceRemoval)
+}
+
+fn remove_source_entry(src: &Path, subtree: bool) -> std::io::Result<()> {
+    if subtree {
+        fs::remove_dir_all(src)
+    } else {
+        fs::remove_file(src)
+    }
+}
+
+fn remove_destination_entry(dest: &Path) {
+    let _ = if fs::symlink_metadata(dest).is_ok_and(|metadata| metadata.file_type().is_dir()) {
+        fs::remove_dir_all(dest)
+    } else {
+        fs::remove_file(dest)
     };
-    match ext {
-        Some(ext) => format!("{name}.{ext}"),
-        None => name,
+}
+
+fn add_affected_parent_roots(src: &Path, dest: &Path, roots: &mut Vec<PathBuf>) {
+    for path in [src, dest] {
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if !roots.iter().any(|root| root == parent) {
+            roots.push(parent.to_path_buf());
+        }
     }
 }
 
@@ -407,11 +500,20 @@ fn copy_recursive(src: &Path, dest: &Path, keep_symlinks: bool) -> anyhow::Resul
 }
 
 fn source_contains_destination(src: &Path, dest: &Path) -> bool {
-    src.is_dir() && dest.starts_with(src)
+    fs::symlink_metadata(src).is_ok_and(|metadata| metadata.file_type().is_dir())
+        && dest.starts_with(src)
+}
+
+fn path_entry_state(path: &Path) -> PathEntryState {
+    match fs::symlink_metadata(path) {
+        Ok(_) => PathEntryState::Present,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => PathEntryState::Missing,
+        Err(_) => PathEntryState::Unknown,
+    }
 }
 
 fn path_entry_exists(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
+    path_entry_state(path) == PathEntryState::Present
 }
 
 #[cfg(unix)]

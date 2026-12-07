@@ -1,5 +1,9 @@
 use super::FileOperationsState;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ClipOp {
@@ -55,6 +59,9 @@ pub(crate) struct PasteRequest {
     pub(crate) paths: Vec<PathBuf>,
     pub(crate) op: ClipOp,
     pub(crate) origin: PasteOrigin,
+    /// Frozen destinations for cuts, aligned with paths; copies choose names in the worker.
+    pub(crate) planned_destinations: Option<Vec<Option<PathBuf>>>,
+    pub(crate) queued: bool,
 }
 
 pub(crate) struct PastePreparation {
@@ -172,6 +179,27 @@ impl FileOperationsState {
         }
     }
 
+    pub(crate) fn abort_paste_preflight(&mut self, request: &PasteRequest) {
+        if !self.paste_job_is_current(request.token) {
+            return;
+        }
+        self.paste_progress = None;
+        self.paste_dest_dir = None;
+        if request.queued {
+            self.queued_pastes.push_front(QueuedPaste {
+                dest_dir: request.dest_dir.clone(),
+                paths: request.paths.clone(),
+                op: request.op,
+                origin: request.origin,
+            });
+        } else if request.origin == PasteOrigin::Clipboard && self.clipboard.is_none() {
+            self.clipboard = Some(Clipboard {
+                paths: request.paths.clone(),
+                op: request.op,
+            });
+        }
+    }
+
     pub(crate) fn cancel_paste_job(&mut self) -> Option<u64> {
         self.paste_progress.take()?;
         self.queued_pastes.clear();
@@ -187,6 +215,15 @@ impl FileOperationsState {
                 status: Some(
                     "Paste in progress — yank or cut another item to queue it".to_string(),
                 ),
+            };
+        }
+        if self.paste_progress.is_none()
+            && self.clipboard.is_none()
+            && let Some(request) = self.start_next_queued_paste()
+        {
+            return PastePreparation {
+                request: Some(request),
+                status: None,
             };
         }
 
@@ -223,7 +260,7 @@ impl FileOperationsState {
         }
 
         PastePreparation {
-            request: Some(self.start_paste_request(request)),
+            request: Some(self.start_paste_request(request, false)),
             status: None,
         }
     }
@@ -320,7 +357,7 @@ impl FileOperationsState {
         } else {
             ImportedPathPreparation {
                 accepted: true,
-                request: Some(self.start_paste_request(request)),
+                request: Some(self.start_paste_request(request, false)),
                 status: None,
             }
         }
@@ -328,7 +365,7 @@ impl FileOperationsState {
 
     pub(crate) fn start_next_queued_paste(&mut self) -> Option<PasteRequest> {
         let request = self.queued_pastes.pop_front()?;
-        Some(self.start_paste_request(request))
+        Some(self.start_paste_request(request, true))
     }
 
     fn take_clipboard_paste(&mut self, cwd: &Path) -> Option<QueuedPaste> {
@@ -344,7 +381,7 @@ impl FileOperationsState {
         })
     }
 
-    fn start_paste_request(&mut self, request: QueuedPaste) -> PasteRequest {
+    fn start_paste_request(&mut self, request: QueuedPaste, queued: bool) -> PasteRequest {
         let token = self.paste_token.wrapping_add(1);
         self.paste_token = token;
         self.paste_progress = Some(PasteProgress {
@@ -354,21 +391,73 @@ impl FileOperationsState {
             origin: request.origin,
         });
         self.paste_dest_dir = Some(request.dest_dir.clone());
+        let planned_destinations = (request.op == ClipOp::Cut)
+            .then(|| plan_cut_destinations(&request.paths, &request.dest_dir));
         PasteRequest {
             token,
             dest_dir: request.dest_dir,
             paths: request.paths,
             op: request.op,
             origin: request.origin,
+            planned_destinations,
+            queued,
         }
     }
 }
 
-fn paste_would_copy_directory_into_itself(request: &QueuedPaste) -> bool {
-    request
-        .paths
+fn plan_cut_destinations(paths: &[PathBuf], dest_dir: &Path) -> Vec<Option<PathBuf>> {
+    let mut reserved = HashSet::with_capacity(paths.len());
+    paths
         .iter()
-        .any(|path| path.is_dir() && request.dest_dir.starts_with(path))
+        .map(|source| {
+            let name = source.file_name()?;
+            let natural = dest_dir.join(name);
+            if natural == *source {
+                return Some(natural);
+            }
+            let destination = unique_dest(dest_dir, name, Some(&reserved));
+            reserved.insert(destination.clone());
+            Some(destination)
+        })
+        .collect()
+}
+
+/// Select a collision-free native filename, including names that are not UTF-8.
+pub(crate) fn unique_dest(
+    dir: &Path,
+    name: &OsStr,
+    reserved: Option<&HashSet<PathBuf>>,
+) -> PathBuf {
+    let available = |path: &Path| {
+        !path_entry_exists(path) && !reserved.is_some_and(|paths| paths.contains(path))
+    };
+    let natural = dir.join(name);
+    if available(&natural) {
+        return natural;
+    }
+    let base = Path::new(name);
+    let stem = base.file_stem().unwrap_or(name);
+    let extension = base.extension();
+    for index in 1u64.. {
+        let mut candidate = OsString::from(stem);
+        candidate.push(format!("_{index}"));
+        if let Some(extension) = extension {
+            candidate.push(".");
+            candidate.push(extension);
+        }
+        let path = dir.join(candidate);
+        if available(&path) {
+            return path;
+        }
+    }
+    unreachable!("exhausted all destination suffixes")
+}
+
+fn paste_would_copy_directory_into_itself(request: &QueuedPaste) -> bool {
+    request.paths.iter().any(|path| {
+        std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_dir())
+            && request.dest_dir.starts_with(path)
+    })
 }
 
 /// Check for a directory entry without following a symbolic link. A dangling
