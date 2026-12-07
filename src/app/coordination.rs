@@ -527,6 +527,7 @@ impl App {
     }
 
     fn abort_coordinated(&mut self, pending: Pending, verdict: PreflightVerdict) {
+        let unsafe_veto = matches!(&verdict, PreflightVerdict::Unsafe { .. });
         let (reason, visible) = match verdict {
             PreflightVerdict::Unsafe {
                 connection_id,
@@ -609,7 +610,9 @@ impl App {
             }
             PendingMutation::Paste(request) => self.file_operations.abort_paste_preflight(&request),
             PendingMutation::Trash(overlay) => {
-                self.file_operations.restore_trash_overlay(overlay);
+                if !unsafe_veto {
+                    self.file_operations.restore_trash_overlay(overlay);
+                }
             }
         }
     }
