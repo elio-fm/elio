@@ -347,8 +347,7 @@ pub(crate) fn run_with_startup_state(
         &drainer,
         &kitty_dnd,
         start_dir,
-        start_focus,
-        reveal_hidden_start_focus,
+        (start_focus, reveal_hidden_start_focus),
         chooser_launch,
         origin_id,
     );
@@ -380,8 +379,7 @@ pub(crate) fn run_portal_chooser(
         &drainer,
         &kitty_dnd,
         cwd.clone(),
-        None,
-        false,
+        (None, false),
         ChooserLaunch::Portal {
             mode,
             cancellation,
@@ -477,8 +475,7 @@ fn run_app(
     drainer: &Drainer,
     kitty_dnd: &kitty_dnd::KittyDndRuntime,
     cwd: Option<PathBuf>,
-    start_focus: Option<PathBuf>,
-    reveal_hidden_start_focus: bool,
+    (start_focus, reveal_hidden_start_focus): (Option<PathBuf>, bool),
     chooser_launch: ChooserLaunch,
     origin_id: Option<String>,
 ) -> Result<AppExit> {
