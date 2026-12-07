@@ -363,7 +363,7 @@ fn reply(client: &mut IpcClient, proposal: &Value, decision: &str, reason: &str)
 }
 
 #[test]
-fn trash_and_delete_wait_for_preflight_and_keep_the_target_for_retry() {
+fn unsafe_veto_dismisses_trash_and_delete_but_unable_reply_keeps_confirmation() {
     let fixture = Fixture::new();
     let mut preflight = IpcClient::spawn(&fixture, "trash-safety", &["preflight"]);
     let first_connection = connection_number(&preflight.ready());
@@ -393,8 +393,9 @@ fn trash_and_delete_wait_for_preflight_and_keep_the_target_for_retry() {
     );
     assert!(source.exists());
 
-    tui.send(b"\r");
+    tui.send(b"D\r");
     let retry = preflight.wait_for("proposal");
+    assert_eq!(retry["operation"], "permanent_delete");
     assert_eq!(retry["targets"], proposal["targets"]);
     reply(
         &mut preflight,
@@ -405,18 +406,23 @@ fn trash_and_delete_wait_for_preflight_and_keep_the_target_for_retry() {
     assert_eq!(preflight.wait_for("terminal_outcome")["status"], "aborted");
     assert!(source.exists());
 
-    tui.send(b"\x1b");
-    thread::sleep(Duration::from_millis(50));
-    tui.send(b"D\r");
+    tui.send(b"\r");
     let delete = preflight.wait_for("proposal");
     assert_eq!(delete["operation"], "permanent_delete");
+    assert_eq!(delete["targets"], proposal["targets"]);
     assert_eq!(delete["targets"][0]["subtree"], true);
+    let delete_mark = tui.mark();
     reply(&mut preflight, &delete, "unsafe", "dirty descendant");
     assert_eq!(preflight.wait_for("terminal_outcome")["status"], "aborted");
+    assert!(tui.wait_for_text(delete_mark, b"dirty descendant"));
     assert!(source.exists());
 
-    tui.send(b"\x1b");
-    thread::sleep(Duration::from_millis(50));
+    tui.send(b"d\r");
+    let new_trash = preflight.wait_for("proposal");
+    assert_eq!(new_trash["operation"], "trash");
+    assert_eq!(new_trash["targets"], proposal["targets"]);
+    reply(&mut preflight, &new_trash, "unsafe", "dirty descendant");
+    assert_eq!(preflight.wait_for("terminal_outcome")["status"], "aborted");
     preflight.stop();
     thread::sleep(Duration::from_millis(100));
     tui.send(b"D\r");

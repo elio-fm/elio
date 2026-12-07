@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Closed trash and delete confirmations when another application reports unsaved changes, while keeping other safety-check failures retryable.
 - Fixed Sixel previews redrawing incorrectly after closing overlays in tmux.
 - Fixed text clipboard copying over SSH when terminal identification variables are unavailable. ([#392])
 - Fixed a Kitty warning caused by enabling `modifyOtherKeys` alongside keyboard enhancement. ([#404])

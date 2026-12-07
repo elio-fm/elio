@@ -80,9 +80,13 @@ fn assert_rejections_preserve_target(operation: &str, input: &[u8], commit_retry
     );
     assert!(reason.contains("unsaved descendant"), "{terminal}");
     assert!(tui.wait_for_screen_text(warning_mark, "unsaved descendant", TIMEOUT));
+    assert!(
+        !tui.screen_contains("Confirm"),
+        "{operation} confirmation remained open after unsafe veto"
+    );
     assert_eq!(fs::read(&descendant).unwrap(), b"unsaved contents");
 
-    tui.send(b"\r");
+    tui.send(input);
     let unable = safety.wait_for("proposal");
     assert_scoped_proposal(&unable, operation, &source);
     assert_ne!(unable["request_id"], vetoed["request_id"]);
