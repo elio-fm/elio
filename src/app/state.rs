@@ -191,6 +191,7 @@ pub struct App {
     pub(crate) job_scheduler: JobScheduler,
     pub(crate) input: InputRuntime,
     pub(crate) status: String,
+    pub(crate) coordination: Option<super::CoordinationState>,
     pub(crate) pending_goto_command: Option<u64>,
     pub(crate) pending_new_tab_command: Option<PendingNewTabCommand>,
     pub(crate) pending_missing_tab_target: Option<usize>,
@@ -281,6 +282,7 @@ impl App {
                 // Initialize to far past so the first keypress is always Immediate.
                 last_key_nav_at: Instant::now() - Duration::from_secs(1),
             },
+            coordination: None,
             status: String::new(),
             pending_goto_command: None,
             pending_new_tab_command: None,

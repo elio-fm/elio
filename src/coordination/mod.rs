@@ -1,4 +1,6 @@
 mod broker;
+mod cli;
+pub(crate) mod client;
 #[cfg(unix)]
 pub(crate) mod elevated;
 pub(crate) mod path;
@@ -19,7 +21,8 @@ type Stream = std::os::unix::net::UnixStream;
 #[cfg(windows)]
 type Stream = windows::Stream;
 
-#[cfg_attr(windows, expect(dead_code))]
+pub(crate) use cli::run_cli;
+
 fn join_broker() -> std::io::Result<Stream> {
     #[cfg(unix)]
     match crate::elevated_session::context() {

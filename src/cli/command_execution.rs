@@ -14,6 +14,7 @@ pub(crate) fn run() -> Result<ExitCode> {
 fn dispatch(action: Action) -> Result<ExitCode> {
     match action {
         Action::Run(options) => execute_elio(options),
+        Action::Ipc => elio::run_coordination_cli().map(|()| ExitCode::SUCCESS),
         Action::IpcRelay => elio::run_coordination_relay().map(|()| ExitCode::SUCCESS),
         Action::Help(topic) => {
             help_output::print_help(topic);

@@ -11,10 +11,12 @@ use std::path::PathBuf;
 const RUN_USAGE: &str = "Usage: elio [OPTIONS] [PATH]";
 const SHELL_USAGE: &str = "Usage: elio shell init <SHELL>\n       elio shell install [SHELL]\n       elio shell uninstall [SHELL]";
 const PORTAL_USAGE: &str = "Usage: elio portal <COMMAND>";
+const IPC_USAGE: &str = "Usage: elio ipc";
 
 #[derive(Debug)]
 pub(super) enum Action {
     Run(Options),
+    Ipc,
     IpcRelay,
     Help(HelpTopic),
     Version,
@@ -33,6 +35,13 @@ pub(super) fn parse(args: impl IntoIterator<Item = String>) -> Result<Action> {
     }
 
     match args.as_slice() {
+        [arg] if arg == "ipc" => return Ok(Action::Ipc),
+        [arg, help] if arg == "ipc" && is_help(help) => {
+            return Ok(Action::Help(HelpTopic::Ipc));
+        }
+        [arg, unexpected, ..] if arg == "ipc" => {
+            return Err(unexpected_argument_with_usage(unexpected, IPC_USAGE));
+        }
         [arg] if arg == "--internal-ipc-relay" => return Ok(Action::IpcRelay),
         [arg] if arg == "--internal-user-fs-helper" => return Ok(Action::UserFsHelper),
         [arg] if arg == "--portal-service" => return Ok(Action::PortalService),

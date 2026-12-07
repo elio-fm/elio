@@ -57,6 +57,17 @@ impl SelectedPaths {
         true
     }
 
+    pub(crate) fn remap(&mut self, mut map: impl FnMut(PathBuf) -> Option<PathBuf>) {
+        let paths = std::mem::take(&mut self.order);
+        self.inner.clear();
+        self.ancestor_counts.clear();
+        for path in paths {
+            if let Some(path) = map(path) {
+                self.insert(path);
+            }
+        }
+    }
+
     pub(crate) fn remove(&mut self, path: &Path) -> bool {
         if !self.inner.remove(path) {
             return false;

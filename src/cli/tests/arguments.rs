@@ -31,6 +31,13 @@ fn standard_actions_are_recognized() {
         parse(["--internal-ipc-relay".to_string()]).unwrap(),
         Action::IpcRelay
     ));
+    assert!(matches!(parse(["ipc".to_string()]).unwrap(), Action::Ipc));
+    assert!(matches!(
+        parse(strings(&["ipc", "--help"])).unwrap(),
+        Action::Help(HelpTopic::Ipc)
+    ));
+    let ipc_extra = parse(strings(&["ipc", "extra"])).unwrap_err().to_string();
+    assert!(ipc_extra.contains("Usage: elio ipc"));
     assert!(matches!(
         parse(["--portal-service".to_string()]).unwrap(),
         Action::PortalService

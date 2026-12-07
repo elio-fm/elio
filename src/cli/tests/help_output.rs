@@ -20,6 +20,17 @@ fn styled_help_applies_semantic_terminal_styles() {
 }
 
 #[test]
+fn ipc_help_describes_the_protocol_stream() {
+    let root = text(HelpTopic::Root, false);
+    assert!(root.contains("elio ipc"));
+
+    let help = text(HelpTopic::Ipc, false);
+    assert!(help.contains("Usage: elio ipc"));
+    assert!(help.contains("JSON lines are read from stdin and written to stdout."));
+    assert!(help.contains("https://elio-fm.github.io/docs/coordination/"));
+}
+
+#[test]
 fn portal_help_lists_the_placeholder_commands() {
     let help = text(HelpTopic::Portal, false);
     assert!(help.contains("Usage: elio portal <COMMAND>"));
