@@ -29,6 +29,10 @@ The helper answers with the negotiated capabilities and a connection-scoped iden
 
 A connection identity changes after reconnecting. `reconciliation_required` tells an event client to rescan relevant state before applying subsequent live events.
 
+## Producer origin identity
+
+An embedding client may launch `elio --origin-id <ID> [OPTIONS] [PATH]` to identify the producer in `proposal`, `terminal_outcome`, `verified_event`, and origin-scoped `reconciliation` frames. The published `origin_id` is exactly `<ID>`; treat it as an opaque value and compare it for equality. Use a new, unique ID for each elio process. An ID has 1–128 ASCII letters, digits, `.`, `_`, or `-` and starts with a letter or digit. Without this option, elio generates an origin ID. The ID is a correlation key, not authentication; any process running as the same user can choose one.
+
 ## Native paths
 
 All authoritative paths are objects with an `encoding` tag and base64 `data`. Display strings never identify files.

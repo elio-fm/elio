@@ -90,15 +90,17 @@ pub(crate) struct CoordinationState {
 }
 
 impl App {
-    pub(crate) fn enable_coordination(&mut self) {
-        let origin_id = OriginId::new(format!(
-            "elio-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
+    pub(crate) fn enable_coordination(&mut self, origin_id: Option<String>) {
+        let origin_id = OriginId::new(origin_id.unwrap_or_else(|| {
+            format!(
+                "elio-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            )
+        }));
         self.coordination = Some(CoordinationState {
             client: Client::new(Hello {
                 client_name: "elio".into(),
@@ -1459,7 +1461,11 @@ mod tests {
     #[test]
     fn single_rename_recheck_rejection_is_aborted() {
         let (root, mut app, plan) = prepared_rename("single-recheck");
-        app.enable_coordination();
+        app.enable_coordination(Some("editor-instance".into()));
+        assert_eq!(
+            app.coordination.as_ref().unwrap().origin_id,
+            OriginId::new("editor-instance")
+        );
         app.file_operations.rename_overlay_mut().unwrap().input = "changed".into();
         let reference = reference(OperationKind::Rename, true);
 
@@ -1503,7 +1509,7 @@ mod tests {
             .bulk_rename_overlay_mut()
             .unwrap()
             .new_names[0] = "changed".into();
-        app.enable_coordination();
+        app.enable_coordination(None);
         let reference = reference(OperationKind::Rename, true);
 
         app.apply_coordinated_bulk_rename(plan, false, Some(&reference))
@@ -1527,7 +1533,7 @@ mod tests {
     #[test]
     fn trash_commit_is_published_once_before_final_cleanup_status() {
         let (root, mut app, _) = prepared_rename("early-trash-event");
-        app.enable_coordination();
+        app.enable_coordination(None);
         let token = 41;
         app.coordination
             .as_mut()
@@ -1570,7 +1576,7 @@ mod tests {
     #[test]
     fn async_unprotected_results_keep_the_warning_after_reconnect() {
         let (root, mut app, _) = prepared_rename("async-warning");
-        app.enable_coordination();
+        app.enable_coordination(None);
         let state = app.coordination.as_mut().unwrap();
         state.ready = true;
         state.unprotected_trash_jobs.insert(7);
@@ -1636,7 +1642,7 @@ mod tests {
                 selected_path: Some(source.clone()),
             });
         fs::rename(&source, &destination).unwrap();
-        app.enable_coordination();
+        app.enable_coordination(None);
 
         assert!(!app.apply_coordination_event(VerifiedEvent {
             origin_id: OriginId::new("remote"),
@@ -1676,7 +1682,7 @@ mod tests {
         ));
         fs::create_dir_all(&root).unwrap();
         let mut app = App::new_at(root.clone()).unwrap();
-        app.enable_coordination();
+        app.enable_coordination(None);
         let origin = OriginId::new("remote-gap");
         app.coordination
             .as_mut()

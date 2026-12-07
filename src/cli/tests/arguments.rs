@@ -61,6 +61,38 @@ fn hidden_portal_chooser_requires_a_socket() {
 }
 
 #[test]
+fn explicit_origin_id_is_preserved_and_validated() {
+    let Action::Run(options) = parse(strings(&[
+        "--origin-id",
+        "editor.instance-1",
+        "--chooser-file",
+        "-",
+    ]))
+    .unwrap() else {
+        panic!("explicit origin should run elio")
+    };
+    assert_eq!(options.origin_id.as_deref(), Some("editor.instance-1"));
+
+    let Action::Run(inline) = parse(strings(&["--origin-id=editor.inline"])).unwrap() else {
+        panic!("inline origin should run elio")
+    };
+    assert_eq!(inline.origin_id.as_deref(), Some("editor.inline"));
+
+    for args in [
+        vec!["--origin-id"],
+        vec!["--origin-id", ""],
+        vec!["--origin-id="],
+        vec!["--origin-id", "bad/path"],
+        vec!["--origin-id", "unicode-é"],
+        vec!["--origin-id", " valid"],
+        vec!["--origin-id", "valid", "--origin-id", "duplicate"],
+    ] {
+        assert!(parse(strings(&args)).is_err(), "accepted {args:?}");
+    }
+    assert!(parse(vec![format!("--origin-id={}", "a".repeat(129))]).is_err());
+}
+
+#[test]
 fn save_as_requires_chooser_file_and_accepts_one_path_in_any_flag_order() {
     assert!(
         parse(strings(&["--save-as"]))

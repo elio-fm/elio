@@ -61,6 +61,7 @@ pub struct ManagedPortalDesktop {
 pub struct RunOptions {
     pub start_dir: Option<PathBuf>,
     pub cwd_file: Option<PathBuf>,
+    pub origin_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,6 +81,7 @@ pub fn run_at(cwd: PathBuf) -> Result<()> {
     run_with_options(RunOptions {
         start_dir: Some(cwd),
         cwd_file: None,
+        origin_id: None,
     })
 }
 

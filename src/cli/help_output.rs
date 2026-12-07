@@ -99,6 +99,7 @@ fn root_text(style: HelpStyle) -> String {
             "      {literal}--cwd-file{reset} <FILE>         Write the final directory to FILE on exit\n",
             "      {literal}--config{reset} <FILE>           Load configuration from FILE\n",
             "      {literal}--theme{reset} <FILE>            Load a theme from FILE\n",
+            "      {literal}--origin-id{reset} <ID>         Set the origin ID published in coordination events\n",
             "  {literal}-h, --help{reset}                    Print help\n",
             "  {literal}-V, --version{reset}                 Print version\n",
             "\n",

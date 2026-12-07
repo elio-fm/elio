@@ -212,6 +212,29 @@ fn parse_options(args: Vec<String>) -> Result<Options> {
             return Err(unexpected_argument(arg));
         }
 
+        if path_option_matches(arg, "--origin-id") {
+            if options.origin_id.is_some() {
+                return Err(duplicate_option("--origin-id"));
+            }
+            let value = arg
+                .strip_prefix("--origin-id=")
+                .or_else(|| args.get(index + 1).map(String::as_str))
+                .unwrap_or("");
+            if value.len() > 128
+                || !value.starts_with(|ch: char| ch.is_ascii_alphanumeric())
+                || !value
+                    .bytes()
+                    .all(|ch| ch.is_ascii_alphanumeric() || b"._-".contains(&ch))
+            {
+                return Err(anyhow::anyhow!(
+                    "error: '--origin-id' requires 1-128 ASCII letters, digits, '.', '_' or '-', starting with a letter or digit\n\n{RUN_USAGE}"
+                ));
+            }
+            options.origin_id = Some(value.to_owned());
+            index += if arg == "--origin-id" { 2 } else { 1 };
+            continue;
+        }
+
         if path_option_matches(arg, "--config") {
             if options.config_file.is_some() {
                 return Err(duplicate_option("--config"));
