@@ -1,9 +1,9 @@
 use super::{
     path::NativePath,
     protocol::{
-        ConnectionId, PreflightReply, PreflightResult, PreflightVerdict, Proposal, ProposalTarget,
-        ProtocolError, Reconciliation, ReconciliationReason, VerifiedEvent, VerifiedItem,
-        WireMessage, read_json_line, write_json_line,
+        ConnectionId, PreflightReply, PreflightResult, PreflightVerdict, Proposal, ProtocolError,
+        Reconciliation, ReconciliationReason, VerifiedEvent, VerifiedItem, WireMessage,
+        read_json_line, write_json_line,
     },
 };
 use crate::elevated_session::{InvokingUser, prepare};
@@ -27,6 +27,17 @@ const PRIVATE_REPLY_ERROR: &str = "invoking user cannot inspect preflight reply 
 const UNSAFE_REPLY_REASON: &str = "elevated safety client reported an unsafe operation";
 const UNABLE_REPLY_REASON: &str = "elevated safety client could not inspect the operation";
 const MAX_FILTERED_PROPOSALS: usize = 1024;
+
+pub(crate) fn protection_unavailable(verdict: &PreflightVerdict) -> bool {
+    matches!(
+        verdict,
+        PreflightVerdict::UnableToCheck {
+            connection_id,
+            reason,
+            ..
+        } if connection_id.0 == RELAY_CONNECTION_ID && reason == PRIVATE_PATH_REASON
+    )
+}
 
 pub(crate) fn connect_as_invoking_user(user: &InvokingUser) -> io::Result<UnixStream> {
     if user.uid == 0 {
@@ -232,7 +243,7 @@ fn filter_root_message(
             if reconciliation
                 .roots
                 .iter()
-                .any(|root| fs::read_dir(root.as_path()).is_err())
+                .any(|root| !path_is_inspectable(root.as_path(), true, false))
             {
                 reconciliation.roots.clear();
             }
@@ -266,23 +277,15 @@ fn filter_preflight_reply(mut reply: PreflightReply) -> io::Result<PreflightRepl
 
 fn private_proposal_path(proposal: &Proposal) -> Option<NativePath> {
     proposal.targets.iter().find_map(|target| {
-        (!proposal_source_is_inspectable(target))
+        (!path_is_inspectable(target.source.as_path(), target.subtree, false))
             .then(|| target.source.clone())
             .or_else(|| {
-                target
-                    .proposed_destination
-                    .as_ref()
-                    .filter(|path| !parent_is_inspectable(path.as_path()))
-                    .cloned()
+                target.proposed_destination.as_ref().and_then(|path| {
+                    (!path_is_inspectable(path.as_path(), target.subtree, true))
+                        .then(|| path.clone())
+                })
             })
     })
-}
-
-fn proposal_source_is_inspectable(target: &ProposalTarget) -> bool {
-    let path = target.source.as_path();
-    parent_is_inspectable(path)
-        && fs::symlink_metadata(path).is_ok()
-        && (!target.subtree || fs::read_dir(path).is_ok())
 }
 
 fn verified_event_is_inspectable(event: &VerifiedEvent) -> bool {
@@ -297,22 +300,32 @@ fn verified_event_is_inspectable(event: &VerifiedEvent) -> bool {
             actual_destination,
             subtree,
         } => {
-            parent_is_inspectable(source.as_path())
-                && parent_is_inspectable(actual_destination.as_path())
-                && (!subtree || fs::read_dir(actual_destination.as_path()).is_ok())
+            path_is_inspectable(source.as_path(), *subtree, true)
+                && path_is_inspectable(actual_destination.as_path(), *subtree, false)
         }
         VerifiedItem::Trash {
             source,
             actual_destination,
             subtree,
         } => {
-            parent_is_inspectable(source.as_path())
+            path_is_inspectable(source.as_path(), *subtree, true)
                 && actual_destination.as_ref().is_none_or(|destination| {
-                    parent_is_inspectable(destination.as_path())
-                        && (!subtree || fs::read_dir(destination.as_path()).is_ok())
+                    path_is_inspectable(destination.as_path(), *subtree, false)
                 })
         }
-        VerifiedItem::PermanentDelete { source, .. } => parent_is_inspectable(source.as_path()),
+        VerifiedItem::PermanentDelete { source, subtree } => {
+            path_is_inspectable(source.as_path(), *subtree, true)
+        }
+    }
+}
+
+fn path_is_inspectable(path: &std::path::Path, subtree: bool, allow_missing: bool) -> bool {
+    if !parent_is_inspectable(path) {
+        return false;
+    }
+    match fs::symlink_metadata(path) {
+        Ok(_) => !subtree || fs::read_dir(path).is_ok(),
+        Err(error) => allow_missing && error.kind() == io::ErrorKind::NotFound,
     }
 }
 
@@ -350,7 +363,8 @@ fn is_disconnect(error: &io::Error) -> bool {
 mod tests {
     use super::*;
     use crate::coordination::protocol::{
-        EventId, OperationId, OperationKind, OriginId, RequestId, TerminalOutcome, TerminalStatus,
+        EventId, OperationId, OperationKind, OriginId, ProposalTarget, RequestId, TerminalOutcome,
+        TerminalStatus,
     };
     use std::{
         os::unix::fs::PermissionsExt,
@@ -483,6 +497,45 @@ mod tests {
         )
         .unwrap();
         assert!(broker.is_empty());
+    }
+
+    #[test]
+    fn mixed_access_proposal_keeps_private_destination_off_broker() {
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let tree = TestTree::new();
+        let source = tree.root.join("visible");
+        fs::write(&source, b"visible").unwrap();
+        let private_destination = native(tree.private.join("secret"));
+        let private_encoding = encoded_path_data(&private_destination);
+        let mut request = proposal(&source, "mixed-request");
+        request.operation = OperationKind::Rename;
+        request.targets[0].proposed_destination = Some(private_destination.clone());
+        tree.deny_access();
+        let mut broker = Vec::new();
+        let mut root = Vec::new();
+
+        serialize_root_message(
+            WireMessage::Proposal(request),
+            &mut BTreeSet::new(),
+            &mut broker,
+            &mut root,
+        )
+        .unwrap();
+
+        assert!(broker.is_empty());
+        assert!(!String::from_utf8_lossy(&broker).contains(&private_encoding));
+        assert!(matches!(
+            decode(&root),
+            WireMessage::PreflightResult(PreflightResult { verdict, .. })
+                if protection_unavailable(&verdict)
+                    && matches!(
+                        &verdict,
+                        PreflightVerdict::UnableToCheck { path, .. }
+                            if path == &private_destination
+                    )
+        ));
     }
 
     #[test]

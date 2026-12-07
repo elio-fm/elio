@@ -99,9 +99,8 @@ impl IpcClient {
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { return };
-                let Ok(frame) = serde_json::from_str(&line) else {
-                    return;
-                };
+                let frame = serde_json::from_str(&line)
+                    .unwrap_or_else(|error| panic!("non-JSON helper stdout ({error}): {line:?}"));
                 if send.send(frame).is_err() {
                     return;
                 }
@@ -133,7 +132,9 @@ impl IpcClient {
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             assert!(!remaining.is_zero(), "timed out waiting for {message_type}");
-            let frame = self.frames.recv_timeout(remaining).unwrap();
+            let frame = self.frames.recv_timeout(remaining).unwrap_or_else(|error| {
+                panic!("timed out or closed while waiting for {message_type}: {error}")
+            });
             if frame["type"] == message_type {
                 return frame;
             }
@@ -173,6 +174,20 @@ struct Tui {
 
 impl Tui {
     fn spawn(fixture: &Fixture, directory: &Path) -> Self {
+        Self::spawn_with_command(fixture, directory, elio())
+    }
+
+    fn spawn_elevated(fixture: &Fixture, directory: &Path) -> Self {
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg("sudo -n env XDG_RUNTIME_DIR=\"$XDG_RUNTIME_DIR\" XDG_CONFIG_HOME=\"$XDG_CONFIG_HOME\" XDG_DATA_HOME=\"$XDG_DATA_HOME\" HOME=\"$HOME\" \"$@\"")
+            .arg("elio-elevated-test")
+            .arg(env!("CARGO_BIN_EXE_elio"));
+        Self::spawn_with_command(fixture, directory, command)
+    }
+
+    fn spawn_with_command(fixture: &Fixture, directory: &Path, mut command: Command) -> Self {
         let mut master = 0;
         let mut slave = 0;
         let size = libc::winsize {
@@ -219,7 +234,6 @@ impl Tui {
             }
         });
 
-        let mut command = elio();
         fixture.configure(&mut command);
         command
             .arg("--config")
@@ -406,7 +420,12 @@ fn unavailable_coordination_keeps_local_delete_usable() {
     let mut tui = Tui::spawn(&fixture, &directory);
     thread::sleep(Duration::from_millis(250));
 
+    let mark = tui.mark();
     tui.send(b"D\r");
+    assert!(
+        tui.wait_for_text(mark, b"Coordination unavailable"),
+        "unprotected local delete did not warn about missing discovery"
+    );
     let deadline = Instant::now() + TIMEOUT;
     while source.exists() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
@@ -497,4 +516,300 @@ fn os_trash_publishes_only_the_verified_source() {
     let terminal = observer.wait_for("terminal_outcome");
     assert_eq!(terminal["status"], "committed");
     assert_eq!(terminal["operation_id"], proposal["operation_id"]);
+}
+
+#[test]
+fn operation_waits_for_initial_broker_ready_before_mutation() {
+    let fixture = Fixture::new();
+    let mut observer = IpcClient::spawn(&fixture, "paused-broker", &["preflight", "events"]);
+    observer.ready();
+    fs::write(
+        &fixture.config,
+        "[coordination]\npreflight_timeout_ms = 4000\n",
+    )
+    .unwrap();
+    let directory = fixture.root.join("initial-ready");
+    fs::create_dir_all(&directory).unwrap();
+    let source = directory.join("delete-me");
+    fs::write(&source, b"unsaved buffer").unwrap();
+    let broker_pid = observer.child.id() as i32;
+    assert_eq!(unsafe { libc::kill(broker_pid, libc::SIGSTOP) }, 0);
+
+    let mut tui = Tui::spawn(&fixture, &directory);
+    assert!(tui.wait_for_text(0, b"delete-me"));
+    let mark = tui.mark();
+    tui.send(b"D\r");
+    assert!(tui.wait_for_text(mark, b"Connecting to other applications"));
+    assert!(source.exists(), "mutation ran before broker readiness");
+    assert_eq!(unsafe { libc::kill(broker_pid, libc::SIGCONT) }, 0);
+    assert!(
+        observer.child.try_wait().unwrap().is_none(),
+        "broker helper exited while paused"
+    );
+
+    let proposal = observer.wait_for("proposal");
+    assert!(source.exists(), "mutation ran before peer safety reply");
+    observer.send(json!({
+        "version": 1,
+        "type": "preflight_reply",
+        "request_id": proposal["request_id"],
+        "decision": "safe",
+    }));
+    assert_eq!(observer.wait_for("terminal_outcome")["status"], "committed");
+    assert!(!source.exists());
+}
+
+#[test]
+fn cancelling_initial_broker_wait_does_not_run_after_ready() {
+    let fixture = Fixture::new();
+    let observer = IpcClient::spawn(&fixture, "paused-broker-cancel", &["preflight"]);
+    observer.ready();
+    fs::write(
+        &fixture.config,
+        "[coordination]\npreflight_timeout_ms = 4000\n",
+    )
+    .unwrap();
+    let directory = fixture.root.join("initial-cancel");
+    fs::create_dir_all(&directory).unwrap();
+    let source = directory.join("keep-me");
+    fs::write(&source, b"unsaved buffer").unwrap();
+    let broker_pid = observer.child.id() as i32;
+    assert_eq!(unsafe { libc::kill(broker_pid, libc::SIGSTOP) }, 0);
+
+    let mut tui = Tui::spawn(&fixture, &directory);
+    assert!(tui.wait_for_text(0, b"keep-me"));
+    let mark = tui.mark();
+    tui.send(b"D\r");
+    assert!(tui.wait_for_text(mark, b"Connecting to other applications"));
+    let mark = tui.mark();
+    tui.send(b"\x1b");
+    assert!(
+        tui.wait_for_text(mark, b"Delete permanently 1 selected file?"),
+        "Esc did not restore the confirmation overlay"
+    );
+    assert_eq!(unsafe { libc::kill(broker_pid, libc::SIGCONT) }, 0);
+
+    assert!(matches!(
+        observer.frames.recv_timeout(Duration::from_millis(250)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    assert!(
+        source.exists(),
+        "cancelled operation ran after broker became ready"
+    );
+}
+
+struct RootOwned(PathBuf);
+
+impl Drop for RootOwned {
+    fn drop(&mut self) {
+        let _ = Command::new("sudo")
+            .args(["-n", "rm", "-rf", "--"])
+            .arg(&self.0)
+            .status();
+    }
+}
+
+#[test]
+fn elevated_private_directory_never_reaches_the_invoking_users_broker() {
+    if std::env::var_os("ELIO_REQUIRE_PRIVILEGE_TEST").is_none() {
+        eprintln!(
+            "real elevated relay test requires ELIO_REQUIRE_PRIVILEGE_TEST=1 and passwordless sudo"
+        );
+        return;
+    }
+    assert_ne!(unsafe { libc::geteuid() }, 0, "test must start as non-root");
+    let fixture = Fixture::new();
+    let observer = IpcClient::spawn(&fixture, "unprivileged-editor", &["preflight", "events"]);
+    let first_connection = connection_number(&observer.ready());
+    let directory = fixture.root.join("privileged-operation");
+    fs::create_dir_all(&directory).unwrap();
+    let source = directory.join("root-only");
+    let created = Command::new("sudo")
+        .args(["-n", "mkdir", "-m", "700", "--"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(
+        created.success(),
+        "passwordless sudo must be available in Unix CI"
+    );
+    let _cleanup = RootOwned(source.clone());
+    let private_path = STANDARD.encode(source.as_os_str().as_bytes());
+
+    let mut tui = Tui::spawn_elevated(&fixture, &directory);
+    assert!(tui.wait_for_text(0, b"root-only"));
+    wait_for_tui_registration(&fixture, first_connection);
+    let mark = tui.mark();
+    tui.send(b"D\r");
+    assert!(
+        tui.wait_for_text(mark, b"Coordination unavailable"),
+        "elevated operation did not display the degraded protection warning"
+    );
+    let deadline = Instant::now() + TIMEOUT;
+    while source.exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!source.exists(), "elevated delete did not complete");
+
+    let deadline = Instant::now() + Duration::from_millis(350);
+    while let Ok(frame) = observer
+        .frames
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    {
+        assert!(
+            !frame.to_string().contains(&private_path),
+            "root-only path reached the invoking user's broker: {frame}"
+        );
+        assert_ne!(frame["type"], "proposal", "private proposal escaped relay");
+        assert_ne!(
+            frame["type"], "verified_event",
+            "private event escaped relay"
+        );
+    }
+    tui.send(b"q");
+}
+
+#[test]
+fn missing_preflight_reply_aborts_delete_and_preserves_confirmation_for_safe_retry() {
+    let fixture = Fixture::new();
+    fs::write(
+        &fixture.config,
+        "[coordination]\npreflight_timeout_ms = 500\n",
+    )
+    .unwrap();
+    let mut peer = IpcClient::spawn(&fixture, "unresponsive-editor", &["preflight", "events"]);
+    let connection = connection_number(&peer.ready());
+    let directory = fixture.root.join("missing-reply");
+    fs::create_dir_all(&directory).unwrap();
+    let source = directory.join("unsaved");
+    fs::write(&source, b"unsaved work").unwrap();
+    let mut tui = Tui::spawn(&fixture, &directory);
+    wait_for_tui_registration(&fixture, connection);
+
+    let mark = tui.mark();
+    tui.send(b"D\r");
+    let proposal = peer.wait_for("proposal");
+    assert_eq!(proposal["operation"], "permanent_delete");
+    assert!(source.exists(), "delete started without the editor's reply");
+    let aborted = peer.wait_for("terminal_outcome");
+    assert_eq!(aborted["operation_id"], proposal["operation_id"]);
+    assert_eq!(aborted["status"], "aborted");
+    assert!(
+        aborted["reason"].as_str().unwrap().contains("timed out"),
+        "{aborted}"
+    );
+    assert!(tui.wait_for_text(mark, b"timed out"));
+    assert!(source.exists(), "timeout deleted an unsaved file");
+
+    tui.send(b"\r");
+    let retry = peer.wait_for("proposal");
+    assert_eq!(retry["targets"], proposal["targets"]);
+    peer.send(json!({
+        "version": 1,
+        "type": "preflight_reply",
+        "request_id": retry["request_id"],
+        "decision": "safe",
+    }));
+    assert_eq!(
+        peer.wait_for("verified_event")["item"]["kind"],
+        "permanent_delete"
+    );
+    let committed = peer.wait_for("terminal_outcome");
+    assert_eq!(committed["operation_id"], retry["operation_id"]);
+    assert_eq!(committed["status"], "committed");
+    assert!(!source.exists());
+}
+
+#[test]
+fn departing_editor_aborts_trash_without_losing_its_retry_state() {
+    let fixture = Fixture::new();
+    let anchor = IpcClient::spawn(&fixture, "event-observer", &["events"]);
+    anchor.ready();
+    let mut peer = IpcClient::spawn(&fixture, "departing-editor", &["preflight"]);
+    let connection = connection_number(&peer.ready());
+    let directory = fixture.root.join("departing-editor");
+    fs::create_dir_all(&directory).unwrap();
+    let source = directory.join("unsaved");
+    fs::write(&source, b"unsaved work").unwrap();
+    let mut tui = Tui::spawn(&fixture, &directory);
+    wait_for_tui_registration(&fixture, connection);
+
+    let mark = tui.mark();
+    tui.send(b"d\r");
+    let proposal = peer.wait_for("proposal");
+    assert_eq!(proposal["operation"], "trash");
+    assert!(source.exists());
+    peer.stop();
+    let aborted = anchor.wait_for("terminal_outcome");
+    assert_eq!(aborted["operation_id"], proposal["operation_id"]);
+    assert_eq!(aborted["status"], "aborted");
+    assert!(tui.wait_for_text(mark, b"disconnected"));
+    assert!(source.exists(), "peer disappearance ran trash");
+
+    tui.send(b"\r");
+    let committed = anchor.wait_for("terminal_outcome");
+    assert_eq!(committed["status"], "committed");
+    assert!(!source.exists(), "retry with no participants did not trash");
+}
+
+#[test]
+fn cancelling_a_live_preflight_never_executes_an_old_approval_after_retry() {
+    let fixture = Fixture::new();
+    fs::write(
+        &fixture.config,
+        "[coordination]\npreflight_timeout_ms = 4000\n",
+    )
+    .unwrap();
+    let mut peer = IpcClient::spawn(&fixture, "dirty-editor", &["preflight", "events"]);
+    let connection = connection_number(&peer.ready());
+    let directory = fixture.root.join("cancel-live");
+    fs::create_dir_all(&directory).unwrap();
+    let source = directory.join("unsaved");
+    fs::write(&source, b"unsaved work").unwrap();
+    let mut tui = Tui::spawn(&fixture, &directory);
+    wait_for_tui_registration(&fixture, connection);
+
+    tui.send(b"D\r");
+    let first = peer.wait_for("proposal");
+    assert!(source.exists(), "operation started before preflight");
+    let mark = tui.mark();
+    tui.send(b"\x1b");
+    assert!(
+        tui.wait_for_text(mark, b"Delete permanently 1 selected file?"),
+        "cancelling the live request did not restore its confirmation"
+    );
+    tui.send(b"\r");
+    let retry = peer.wait_for("proposal");
+    assert_ne!(retry["request_id"], first["request_id"]);
+
+    peer.send(json!({
+        "version": 1,
+        "type": "preflight_reply",
+        "request_id": first["request_id"],
+        "decision": "safe",
+    }));
+    let cancelled = peer.wait_for("terminal_outcome");
+    assert_eq!(cancelled["request_id"], first["request_id"]);
+    assert_eq!(cancelled["status"], "aborted");
+    assert_eq!(cancelled["reason"], "cancelled by user");
+    assert!(
+        source.exists(),
+        "late approval executed a cancelled operation"
+    );
+
+    peer.send(json!({
+        "version": 1,
+        "type": "preflight_reply",
+        "request_id": retry["request_id"],
+        "decision": "safe",
+    }));
+    assert_eq!(
+        peer.wait_for("verified_event")["item"]["kind"],
+        "permanent_delete"
+    );
+    let committed = peer.wait_for("terminal_outcome");
+    assert_eq!(committed["request_id"], retry["request_id"]);
+    assert_eq!(committed["status"], "committed");
+    assert!(!source.exists());
 }

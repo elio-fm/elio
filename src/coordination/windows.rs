@@ -3,7 +3,10 @@
 use std::ffi::c_void;
 use std::io::{self, Read, Write};
 use std::mem::{replace, size_of};
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+use std::os::windows::{
+    ffi::OsStrExt,
+    io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+};
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -43,6 +46,7 @@ const ELECTION_ATTEMPTS: usize = 8;
 const ELECTION_WAIT_MS: u32 = 250;
 const CLIENT_HELLO: &[u8] = b"elio-ipc-v1\0";
 const CLIENT_HELLO_TIMEOUT: Duration = Duration::from_secs(1);
+const NAMESPACE_ENV: &str = "ELIO_COORDINATION_NAMESPACE";
 
 pub(super) enum ConnectOrHost {
     Connected(Stream),
@@ -52,7 +56,7 @@ pub(super) enum ConnectOrHost {
 pub(super) fn connect_or_host() -> io::Result<ConnectOrHost> {
     let owner_sid = process_user_sid()?;
     let sid_string = owner_sid.to_string()?;
-    let name = wide(&format!(r"\\.\pipe\elio-coordination-{sid_string}"));
+    let name = coordination_pipe_name(&sid_string);
     let mut last_error = None;
 
     for attempt in 0..ELECTION_ATTEMPTS {
@@ -734,6 +738,23 @@ fn interrupted() -> io::Error {
         io::ErrorKind::Interrupted,
         "named-pipe operation interrupted",
     )
+}
+
+fn coordination_pipe_name(owner_sid: &str) -> Vec<u16> {
+    let name = match std::env::var_os(NAMESPACE_ENV) {
+        Some(namespace) => {
+            let mut hasher = blake3::Hasher::new();
+            for unit in namespace.as_os_str().encode_wide() {
+                hasher.update(&unit.to_le_bytes());
+            }
+            format!(
+                r"\\.\pipe\elio-coordination-{owner_sid}-{}",
+                hasher.finalize().to_hex()
+            )
+        }
+        None => format!(r"\\.\pipe\elio-coordination-{owner_sid}"),
+    };
+    wide(&name)
 }
 
 fn wide(value: &str) -> Vec<u16> {
