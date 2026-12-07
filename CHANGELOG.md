@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `[ui] date_format` to choose relative or absolute timestamps for items. ([#381])
 - Added image previews in Contour. ([#372])
 - Added FileChooser portal support for LXTerminal and Contour. ([#410])
+- Made fuzzy finder navigation and text cursor movement rebindable, with Emacs-style shortcuts enabled by default. ([#399])
 
 ### Changed
 
@@ -456,6 +457,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#410]: https://github.com/elio-fm/elio/issues/410
 [#404]: https://github.com/elio-fm/elio/issues/404
 [#403]: https://github.com/elio-fm/elio/issues/403
+[#399]: https://github.com/elio-fm/elio/issues/399
 [#392]: https://github.com/elio-fm/elio/issues/392
 [#384]: https://github.com/elio-fm/elio/issues/384
 [#381]: https://github.com/elio-fm/elio/issues/381

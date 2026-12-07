@@ -253,6 +253,7 @@ https://elio-fm.github.io/docs/configuration/
 | `f` `*` | Fuzzy-find folders in the current tree |
 | `Ctrl+F` `*` | Fuzzy-find files in the current tree |
 | `Tab` (in Fuzzy Find) | Switch files/folders without clearing your query |
+| `↓` / `↑`, `Ctrl+N` / `Ctrl+P` `*` (in Fuzzy Find) | Select next / previous result |
 | `Alt+D` `*` | Find duplicate files by content |
 | `z` `*` | Jump with zoxide directory history |
 
@@ -269,6 +270,15 @@ https://elio-fm.github.io/docs/configuration/
 | `r` / `F2` `*` | Rename / bulk rename |
 | `R` / `Shift+F2` `*` | Rename in editor |
 | `r` `*` (in Trash) | Restore from trash |
+
+### Text Editing
+
+| Default keys | Action | `[keys]` setting |
+|---|---|---|
+| `Home` / `Ctrl+A` `*` | Start of line | `text_cursor_start` |
+| `End` / `Ctrl+E` `*` | End of line | `text_cursor_end` |
+| `←` / `Ctrl+B` `*` | One character left | `text_cursor_left` |
+| `→` / `Ctrl+F` `*` | One character right | `text_cursor_right` |
 
 ### View
 

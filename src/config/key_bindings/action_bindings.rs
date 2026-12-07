@@ -1,7 +1,7 @@
 use super::{binding_parsing::KeysConfigOverride, binding_validation::resolve_key_overrides};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers};
 
-/// A browser action that can be triggered by a configurable key binding.
+/// An action that can be triggered by a configurable key binding.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
     Quit,
@@ -64,6 +64,8 @@ pub(crate) enum Action {
     ScrollPreviewRight,
     ScrollPreviewUp,
     ScrollPreviewDown,
+    TextCursor(KeyCode),
+    FuzzyResult(KeyCode),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -176,6 +178,8 @@ impl std::fmt::Display for NamedKey {
 pub(crate) enum KeyContext {
     Normal,
     Trash,
+    TextInput,
+    FuzzyFinder,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -184,12 +188,16 @@ pub(super) struct KeyContexts(u8);
 impl KeyContexts {
     const NORMAL: Self = Self(0b01);
     const TRASH: Self = Self(0b10);
-    const ALL: Self = Self(Self::NORMAL.0 | Self::TRASH.0);
+    const BROWSER: Self = Self(Self::NORMAL.0 | Self::TRASH.0);
+    const TEXT: Self = Self(0b0100);
+    const FUZZY: Self = Self(0b1000);
 
     pub(super) fn contains(self, context: KeyContext) -> bool {
         let mask = match context {
             KeyContext::Normal => Self::NORMAL,
             KeyContext::Trash => Self::TRASH,
+            KeyContext::TextInput => Self::TEXT,
+            KeyContext::FuzzyFinder => Self::FUZZY,
         };
         self.intersects(mask)
     }
@@ -206,7 +214,9 @@ impl Action {
                 KeyContexts::NORMAL
             }
             Self::RestoreFromTrash => KeyContexts::TRASH,
-            _ => KeyContexts::ALL,
+            Self::TextCursor(_) => KeyContexts(KeyContexts::TEXT.0 | KeyContexts::FUZZY.0),
+            Self::FuzzyResult(_) => KeyContexts::FUZZY,
+            _ => KeyContexts::BROWSER,
         }
     }
 }
@@ -353,14 +363,7 @@ impl KeySpec {
 
     fn matches_legacy_shifted_event(self, key: KeyEvent) -> bool {
         let (event_code, event_modifiers) = normalize_key_event(key);
-        if !event_modifiers.shift
-            || self.modifiers.shift
-            || self.modifiers.is_empty()
-            || (KeyModifierSpec {
-                shift: false,
-                ..event_modifiers
-            }) != self.modifiers
-        {
+        if !self.matches_legacy_shifted_modifiers(event_modifiers) {
             return false;
         }
 
@@ -368,6 +371,16 @@ impl KeySpec {
             KeyCodeSpec::Char(c) => matches!(event_code, KeyCode::Char(actual) if actual == c),
             KeyCodeSpec::Named(named) => named.matches(event_code),
         }
+    }
+
+    fn matches_legacy_shifted_modifiers(self, modifiers: KeyModifierSpec) -> bool {
+        modifiers.shift
+            && !self.modifiers.shift
+            && !self.modifiers.is_empty()
+            && (KeyModifierSpec {
+                shift: false,
+                ..modifiers
+            }) == self.modifiers
     }
 }
 
@@ -455,6 +468,13 @@ impl KeyList {
         self.0.contains(&key)
     }
 
+    pub(super) fn contains_with_legacy_shift(&self, key: KeySpec) -> bool {
+        self.0.iter().any(|spec| {
+            *spec == key
+                || spec.code == key.code && spec.matches_legacy_shifted_modifiers(key.modifiers)
+        })
+    }
+
     pub(super) fn matches_event(&self, key: KeyEvent) -> bool {
         self.0.iter().any(|spec| spec.matches_event(key))
     }
@@ -504,7 +524,7 @@ impl PartialEq<char> for KeyList {
     }
 }
 
-/// Key bindings for browser actions.
+/// Key bindings for browser and prompt actions.
 /// All fields default to the built-in keys; set any field in `[keys]` in
 /// `config.toml` to override that binding. Values may be either a single
 /// string (`open = "o"`) or a list of strings (`open = ["o", "e"]`).
@@ -585,6 +605,12 @@ pub(crate) struct KeyBindings {
     pub scroll_preview_right: KeyList,
     pub scroll_preview_up: KeyList,
     pub scroll_preview_down: KeyList,
+    pub text_cursor_left: KeyList,
+    pub text_cursor_right: KeyList,
+    pub text_cursor_start: KeyList,
+    pub text_cursor_end: KeyList,
+    pub fuzzy_previous_result: KeyList,
+    pub fuzzy_next_result: KeyList,
 }
 
 impl KeyBindings {
@@ -655,7 +681,7 @@ impl KeyBindings {
             .collect()
     }
 
-    fn bindings(&self) -> [(&KeyList, Action); 69] {
+    fn bindings(&self) -> [(&KeyList, Action); 75] {
         [
             (&self.clear_selection, Action::ClearSelection),
             (&self.cancel, Action::Cancel),
@@ -726,11 +752,45 @@ impl KeyBindings {
             (&self.switch_tab_8, Action::SwitchTab(7)),
             (&self.switch_tab_9, Action::SwitchTab(8)),
             (&self.switch_tab_10, Action::SwitchTab(9)),
+            (&self.text_cursor_left, Action::TextCursor(KeyCode::Left)),
+            (&self.text_cursor_right, Action::TextCursor(KeyCode::Right)),
+            (&self.text_cursor_start, Action::TextCursor(KeyCode::Home)),
+            (&self.text_cursor_end, Action::TextCursor(KeyCode::End)),
+            (
+                &self.fuzzy_previous_result,
+                Action::FuzzyResult(KeyCode::Up),
+            ),
+            (&self.fuzzy_next_result, Action::FuzzyResult(KeyCode::Down)),
         ]
+    }
+
+    /// Send configured shortcuts through the prompt's existing movement handlers.
+    pub(crate) fn prompt_key(&self, key: KeyEvent, context: KeyContext) -> Option<KeyEvent> {
+        match self.action_for_key_in_context(key, context) {
+            Some(Action::TextCursor(code) | Action::FuzzyResult(code)) => Some(KeyEvent {
+                code,
+                modifiers: KeyModifiers::NONE,
+                ..key
+            }),
+            _ if key.modifiers.is_empty()
+                && (matches!(
+                    key.code,
+                    KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End
+                ) || context == KeyContext::FuzzyFinder
+                    && matches!(key.code, KeyCode::Up | KeyCode::Down)) =>
+            {
+                None
+            }
+            _ => Some(key),
+        }
     }
 
     pub(crate) fn matches_cancel_key(&self, key: KeyEvent) -> bool {
         self.cancel.matches_event(key) || self.cancel.matches_legacy_shifted_event(key)
+    }
+
+    pub(crate) fn matches_paste_item_key(&self, key: KeyEvent) -> bool {
+        self.paste_item.matches_event(key) || self.paste_item.matches_legacy_shifted_event(key)
     }
 
     pub(crate) fn matches_clear_selection_key(&self, key: KeyEvent) -> bool {

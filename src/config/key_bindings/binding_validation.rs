@@ -1,5 +1,6 @@
-use super::action_bindings::{Action, KeyBindings, KeyCodeSpec, KeyList, KeySpec};
+use super::action_bindings::{Action, KeyBindings, KeyCodeSpec, KeyList, KeySpec, NamedKey};
 use super::binding_parsing::{KeyConfigOverride, KeysConfigOverride, parse_key_override};
+use crossterm::event::KeyCode;
 use std::collections::BTreeMap;
 
 /// Characters that are hard-wired to non-configurable actions and may not be
@@ -19,6 +20,19 @@ struct RawBinding {
     action: Action,
     override_value: Option<KeyConfigOverride>,
     default: KeyList,
+}
+
+fn binding_conflicts(action: Action, key: KeySpec, other: Action, other_keys: &KeyList) -> bool {
+    match (action, other) {
+        (Action::Cancel, Action::ClearSelection) | (Action::ClearSelection, Action::Cancel) => {
+            false
+        }
+        // Existing cancel and paste bindings are evaluated before prompt shortcuts.
+        (Action::TextCursor(_) | Action::FuzzyResult(_), Action::Cancel | Action::PasteItem) => {
+            other_keys.contains_with_legacy_shift(key)
+        }
+        _ => action.key_contexts().intersects(other.key_contexts()) && other_keys.contains(key),
+    }
 }
 
 fn warn_unknown_key_actions(unknown: &BTreeMap<String, toml::Value>) {
@@ -473,6 +487,42 @@ pub(super) fn resolve_key_overrides(
             override_value: overrides.switch_tab_10,
             default: defaults.switch_tab_10.clone(),
         },
+        RawBinding {
+            name: "text_cursor_left",
+            action: Action::TextCursor(KeyCode::Left),
+            override_value: overrides.text_cursor_left,
+            default: defaults.text_cursor_left.clone(),
+        },
+        RawBinding {
+            name: "text_cursor_right",
+            action: Action::TextCursor(KeyCode::Right),
+            override_value: overrides.text_cursor_right,
+            default: defaults.text_cursor_right.clone(),
+        },
+        RawBinding {
+            name: "text_cursor_start",
+            action: Action::TextCursor(KeyCode::Home),
+            override_value: overrides.text_cursor_start,
+            default: defaults.text_cursor_start.clone(),
+        },
+        RawBinding {
+            name: "text_cursor_end",
+            action: Action::TextCursor(KeyCode::End),
+            override_value: overrides.text_cursor_end,
+            default: defaults.text_cursor_end.clone(),
+        },
+        RawBinding {
+            name: "fuzzy_previous_result",
+            action: Action::FuzzyResult(KeyCode::Up),
+            override_value: overrides.fuzzy_previous_result,
+            default: defaults.fuzzy_previous_result.clone(),
+        },
+        RawBinding {
+            name: "fuzzy_next_result",
+            action: Action::FuzzyResult(KeyCode::Down),
+            override_value: overrides.fuzzy_next_result,
+            default: defaults.fuzzy_next_result.clone(),
+        },
     ];
 
     // Step 1: parse each override independently, falling back to default on
@@ -484,12 +534,28 @@ pub(super) fn resolve_key_overrides(
             None => (entry.default.clone(), false),
             Some(value) => match parse_key_override(entry.name, value, &entry.default) {
                 Some(keys)
-                    if entry.action == Action::Cancel
+                    if matches!(
+                        entry.action,
+                        Action::Cancel | Action::TextCursor(_) | Action::FuzzyResult(_)
+                    )
                         && keys.keys().any(KeySpec::is_unmodified_character) =>
                 {
                     eprintln!(
-                        "elio: keys.cancel: bare character keys cannot be used because cancel may be active in text fields; using default '{}'",
-                        entry.default
+                        "elio: keys.{}: bare character keys cannot be used in text fields; using default '{}'",
+                        entry.name, entry.default
+                    );
+                    (entry.default.clone(), false)
+                }
+                Some(keys)
+                    if matches!(entry.action, Action::TextCursor(_) | Action::FuzzyResult(_))
+                        && keys.keys().any(|key| {
+                            key.modifiers.is_empty()
+                                && matches!(key.code, KeyCodeSpec::Named(NamedKey::Enter | NamedKey::Tab))
+                        }) =>
+                {
+                    eprintln!(
+                        "elio: keys.{}: plain Enter and Tab are reserved for prompt controls; using default '{}'",
+                        entry.name, entry.default
                     );
                     (entry.default.clone(), false)
                 }
@@ -512,16 +578,12 @@ pub(super) fn resolve_key_overrides(
                 (0..raw.len())
                     .filter(|&other_index| other_index != index)
                     .find(|&other_index| {
-                        raw[index]
-                            .action
-                            .key_contexts()
-                            .intersects(raw[other_index].action.key_contexts())
-                            && !matches!(
-                                (raw[index].action, raw[other_index].action),
-                                (Action::Cancel, Action::ClearSelection)
-                                    | (Action::ClearSelection, Action::Cancel)
-                            )
-                            && candidates[other_index].0.contains(candidate)
+                        binding_conflicts(
+                            raw[index].action,
+                            candidate,
+                            raw[other_index].action,
+                            &candidates[other_index].0,
+                        )
                     })
                     .map(|other_index| (candidate, other_index))
             });
@@ -613,6 +675,12 @@ pub(super) fn resolve_key_overrides(
         scroll_preview_up: resolved(48),
         scroll_preview_down: resolved(49),
         copy_item: resolved(50),
+        text_cursor_left: resolved(69),
+        text_cursor_right: resolved(70),
+        text_cursor_start: resolved(71),
+        text_cursor_end: resolved(72),
+        fuzzy_previous_result: resolved(73),
+        fuzzy_next_result: resolved(74),
     }
 }
 

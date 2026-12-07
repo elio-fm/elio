@@ -21,6 +21,12 @@ pub(in crate::config) struct KeysConfigOverride {
     pub(super) cut: Option<KeyConfigOverride>,
     pub(super) paste: Option<KeyConfigOverride>,
     pub(super) paste_item: Option<KeyConfigOverride>,
+    pub(super) text_cursor_left: Option<KeyConfigOverride>,
+    pub(super) text_cursor_right: Option<KeyConfigOverride>,
+    pub(super) text_cursor_start: Option<KeyConfigOverride>,
+    pub(super) text_cursor_end: Option<KeyConfigOverride>,
+    pub(super) fuzzy_previous_result: Option<KeyConfigOverride>,
+    pub(super) fuzzy_next_result: Option<KeyConfigOverride>,
     pub(super) create_archive: Option<KeyConfigOverride>,
     pub(super) extract_archive: Option<KeyConfigOverride>,
     pub(super) symlink_absolute: Option<KeyConfigOverride>,
@@ -141,7 +147,7 @@ fn parse_key_spec(name: &str, value: &str, default: &KeyList) -> Option<KeySpec>
         return None;
     }
 
-    if modifiers.shift && key_name.len() == 1 {
+    if modifiers.shift && key_name.chars().count() == 1 {
         let c = key_name.chars().next().expect("single-char key");
         let suggestion = if c.is_ascii_alphabetic() {
             format!("; use {:?} instead", c.to_ascii_uppercase().to_string())

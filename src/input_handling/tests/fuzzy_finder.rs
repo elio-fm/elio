@@ -623,6 +623,52 @@ fn refining_query_rechecks_full_candidate_set() {
 }
 
 #[test]
+fn emacs_keys_move_fuzzy_finder_selection_and_scroll() {
+    let root = temp_path("emacs-selection");
+    fs::create_dir(root.join("note-alpha")).unwrap();
+    fs::create_dir(root.join("note-beta")).unwrap();
+    let mut app = App::new_at(root.clone()).unwrap();
+    app.open_fuzzy_finder(SearchScope::Folders).unwrap();
+    wait_for_search_candidates(&mut app, 2);
+    app.input.screen_regions.search_rows_visible = 1;
+
+    for ch in "note".chars() {
+        app.handle_event(Event::Key(KeyCode::Char(ch).into()))
+            .unwrap();
+    }
+
+    for (ch, expected_row) in [('n', 1), ('n', 1), ('p', 0), ('p', 0)] {
+        app.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Char(ch),
+            KeyModifiers::CONTROL,
+        )))
+        .unwrap();
+        assert_eq!(
+            app.fuzzy_finder.search.as_ref().unwrap().selected,
+            expected_row
+        );
+        assert_eq!(app.search_scroll_top(), expected_row);
+        assert_eq!(app.search_query(), "note");
+    }
+
+    for code in [KeyCode::Home, KeyCode::Down] {
+        app.handle_event(Event::Key(KeyEvent::new(code, KeyModifiers::SHIFT)))
+            .unwrap();
+    }
+    assert_eq!(app.search_query_cursor(), 4);
+    assert_eq!(app.search_scroll_top(), 0);
+
+    app.handle_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('a'),
+        KeyModifiers::CONTROL,
+    )))
+    .unwrap();
+    assert_eq!(app.search_query_cursor(), 0);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn search_query_cursor_inserts_and_deletes_in_place() {
     let root = temp_path("cursor-edit");
     fs::create_dir_all(&root).expect("failed to create temp root");
