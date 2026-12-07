@@ -42,7 +42,6 @@ impl Drop for Host {
     }
 }
 
-#[expect(dead_code)]
 pub(crate) fn join_or_host() -> io::Result<Join> {
     let root = private_root()?;
     join_or_host_in(&root)
@@ -92,7 +91,6 @@ fn join_or_host_in(root: &Path) -> io::Result<Join> {
     }
 }
 
-#[expect(dead_code)]
 fn private_root() -> io::Result<PathBuf> {
     let uid = unsafe { libc::geteuid() };
     let base = env::var_os("XDG_RUNTIME_DIR")

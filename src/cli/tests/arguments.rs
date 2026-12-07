@@ -28,6 +28,10 @@ fn standard_actions_are_recognized() {
         Action::UserFsHelper
     ));
     assert!(matches!(
+        parse(["--internal-ipc-relay".to_string()]).unwrap(),
+        Action::IpcRelay
+    ));
+    assert!(matches!(
         parse(["--portal-service".to_string()]).unwrap(),
         Action::PortalService
     ));
