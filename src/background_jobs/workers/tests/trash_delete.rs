@@ -216,7 +216,7 @@ fn permanent_delete_reports_sidecar_failures_and_keeps_going() {
 }
 
 #[test]
-fn failed_delete_is_verified_when_original_path_is_gone() {
+fn failed_delete_with_a_missing_path_requests_reconciliation() {
     let root = make_tmp_dir("delete-gone");
     let path = root.join("gone.txt");
     let target = crate::file_operations::TrashTarget {
@@ -225,7 +225,6 @@ fn failed_delete_is_verified_when_original_path_is_gone() {
         is_dir: false,
     };
     let mut errors = Vec::new();
-    let mut warnings = Vec::new();
     let mut uncertain_roots = Vec::new();
 
     let removed = finish_failed_permanent_delete(
@@ -233,14 +232,12 @@ fn failed_delete_is_verified_when_original_path_is_gone() {
         false,
         std::io::Error::new(std::io::ErrorKind::PermissionDenied, "reported failure"),
         &mut errors,
-        &mut warnings,
         &mut uncertain_roots,
     );
 
-    assert!(removed);
-    assert!(errors.is_empty());
-    assert_eq!(warnings.len(), 1);
-    assert!(uncertain_roots.is_empty());
+    assert!(!removed);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(uncertain_roots, vec![path]);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -253,7 +250,6 @@ fn failed_in_place_recursive_delete_reconciles_its_root() {
         is_dir: true,
     };
     let mut errors = Vec::new();
-    let mut warnings = Vec::new();
     let mut uncertain_roots = Vec::new();
 
     let removed = finish_failed_permanent_delete(
@@ -261,15 +257,37 @@ fn failed_in_place_recursive_delete_reconciles_its_root() {
         true,
         std::io::Error::new(std::io::ErrorKind::PermissionDenied, "partial failure"),
         &mut errors,
-        &mut warnings,
         &mut uncertain_roots,
     );
 
     assert!(!removed);
     assert_eq!(uncertain_roots, vec![path.clone()]);
     assert_eq!(errors.len(), 1);
-    assert!(warnings.is_empty());
     let _ = fs::remove_dir_all(path);
+}
+
+#[test]
+fn verified_commit_progress_is_not_delayed_by_throttling() {
+    let (result_tx, result_rx) = mpsc::channel();
+    let commit = TrashCommit {
+        source: PathBuf::from("/removed"),
+        destination: None,
+        subtree: true,
+    };
+    let mut last_progress_at = Some(Instant::now());
+
+    assert!(send_trash_progress(
+        &result_tx,
+        7,
+        1,
+        Some(&commit),
+        &mut last_progress_at,
+    ));
+    let JobResult::Trash(build) = result_rx.recv().unwrap() else {
+        panic!("trash progress expected");
+    };
+    assert!(!build.done);
+    assert_eq!(build.committed, vec![commit]);
 }
 
 #[test]

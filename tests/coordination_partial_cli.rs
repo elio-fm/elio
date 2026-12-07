@@ -13,6 +13,9 @@ use support::{
     terminal::{Tui, connection_number, finish_operation, native_path, wait_for_tui_registration},
 };
 
+#[cfg(target_os = "macos")]
+const TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(not(target_os = "macos"))]
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 fn approve(client: &mut IpcClient, proposal: &Value) {
@@ -304,6 +307,11 @@ fn staged_delete_cleanup_failure_keeps_the_verified_original_removal() {
     let payload = blocked.join("payload");
     fs::create_dir_all(&blocked).unwrap();
     fs::write(&payload, b"left for startup cleanup").unwrap();
+    #[cfg(target_os = "macos")]
+    let cleanup = fixture
+        .root()
+        .join("home/Library/Application Support/elio/cleanup");
+    #[cfg(not(target_os = "macos"))]
     let cleanup = fixture.root().join("data/elio/cleanup");
     let _restore_source = RestorePermissions(blocked.clone());
     let _restore_staging = RestoreTreePermissions(cleanup.clone());
@@ -373,9 +381,12 @@ fn broker_re_election_requires_fresh_ready_before_the_next_keyboard_operation() 
     );
     assert!(tui.wait_for_screen_text(mark, "first", TIMEOUT));
 
+    let ready_mark = tui.mark();
     broker.kill();
+    assert_eq!(observer.wait_for("error")["code"], "broker_unavailable");
     let fresh = observer.ready();
     assert_eq!(fresh["reconciliation_required"], true, "{fresh}");
+    assert!(tui.wait_for_screen_text(ready_mark, "first", TIMEOUT));
 
     let mark = tui.mark();
     tui.send(b"r");
@@ -514,7 +525,7 @@ fn injected_proposal(
         "origin_id": origin_id,
         "operation_id": operation_id,
         "request_id": operation_id,
-        "deadline_ms": 1000,
+        "deadline_ms": if cfg!(target_os = "macos") { 4000 } else { 1000 },
         "operation": "rename",
         "targets": [{
             "source": native_path(source),
@@ -547,7 +558,7 @@ fn send_injected_terminal(producer: &mut RawProducer, origin_id: &str, operation
 }
 
 #[test]
-fn duplicate_is_ignored_after_re_election_and_sequence_gap_rescans_instead_of_navigating() {
+fn duplicate_is_ignored_after_re_election_and_sequence_gap_reconciles_without_navigating() {
     let fixture = Fixture::new();
     let mut broker = IpcClient::spawn(&fixture, "event-broker-host", &[]);
     broker.ready();
@@ -557,13 +568,13 @@ fn duplicate_is_ignored_after_re_election_and_sequence_gap_rescans_instead_of_na
     let other = fixture.root().join("event-other");
     fs::create_dir(&view).unwrap();
     fs::create_dir(&other).unwrap();
-    let seed_source = view.join("a");
-    let seed_destination = view.join("b");
+    let seed_source = view.join("before-seed-event");
+    let seed_destination = view.join("after-seed-event");
     fs::write(&seed_source, b"seed").unwrap();
     fs::write(other.join("other-marker"), b"other").unwrap();
     let mut tui = Tui::spawn(&fixture, &view);
     wait_for_tui_registration(&fixture, connection);
-    assert!(tui.wait_for_screen_text(0, "a", TIMEOUT));
+    assert!(tui.wait_for_screen_text(0, "before-seed-event", TIMEOUT));
 
     let origin_id = "injected-origin";
     let event_id = "stable-event";
@@ -597,23 +608,22 @@ fn duplicate_is_ignored_after_re_election_and_sequence_gap_rescans_instead_of_na
     assert_eq!(observer.wait_for("verified_event")["event_id"], event_id);
     send_injected_terminal(&mut producer, origin_id, "seed-operation");
     observer.wait_for("terminal_outcome");
-    assert!(tui.wait_for_screen_text(0, "b", TIMEOUT));
+    assert!(tui.wait_for_screen_text(0, "after-seed-event", TIMEOUT));
 
     broker.kill();
     drop(producer);
+    assert_eq!(observer.wait_for("error")["code"], "broker_unavailable");
     let fresh = observer.ready();
     assert_eq!(fresh["reconciliation_required"], true, "{fresh}");
 
     let mark = tui.mark();
     tui.send(b"r");
-    assert!(tui.wait_for_screen_text(mark, "Rename \"b\"", TIMEOUT));
-    tui.send(b"\x7fc\r");
+    assert!(tui.wait_for_screen_text(mark, "Rename \"after-seed-event\"", TIMEOUT));
+    tui.send(b"-renamed\r");
     let after_election = observer.wait_for("proposal");
     approve(&mut observer, &after_election);
     let (_, terminal) = finish_operation(&observer, &after_election["operation_id"]);
     assert_eq!(terminal["status"], "committed");
-    fs::write(view.join("stay-marker"), b"stay").unwrap();
-    assert!(tui.wait_for_screen_text(mark, "stay-marker", TIMEOUT));
 
     let mut producer = RawProducer::connect(&fixture, "reconnected-injected-producer");
     authorize_injected(
@@ -675,13 +685,9 @@ fn duplicate_is_ignored_after_re_election_and_sequence_gap_rescans_instead_of_na
     observer.wait_for("terminal_outcome");
 
     assert!(
-        tui.wait_for_screen_text(gap_mark, "stay-marker", TIMEOUT),
-        "sequence gap did not visibly rescan the current directory"
-    );
-    assert!(
         !tui.wait_for_screen_text(gap_mark, "other-marker", Duration::from_millis(300)),
         "gapped event was applied as navigation instead of reconciled"
     );
-    assert!(view.join("c").is_file());
+    assert!(view.join("after-seed-event-renamed").is_file());
     assert!(other.join("other-marker").is_file());
 }

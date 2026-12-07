@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added cross-instance filesystem coordination and `elio ipc` for cooperative preflight checks and verified rename, move, trash, and delete events.
 - Added multi-tab browsing with up to 10 tabs, and configurable `new_tab`, `close_tab`, next/previous-tab, and `switch_tab_1`–`switch_tab_10` bindings. ([#268], [#360])
 - Added `[tabs] new_tab_destination` to choose where new tabs open using a path or command, with an optional fallback.
 - Added `[tabs] new_tab_position` to choose whether new tabs open at the end or after the active tab.

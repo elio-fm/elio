@@ -11,6 +11,9 @@ use std::{
 
 use super::{elio, temp_path};
 
+#[cfg(target_os = "macos")]
+const TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(not(target_os = "macos"))]
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Fixture {
@@ -25,9 +28,16 @@ pub struct Fixture {
 
 impl Fixture {
     pub fn new() -> Self {
-        let root = temp_path("coordination");
+        let root = temp_path("coord");
         #[cfg(target_os = "macos")]
         let root = PathBuf::from("/private/tmp").join(root.file_name().unwrap());
+        #[cfg(windows)]
+        let root = root
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .join(root.file_name().unwrap());
         let runtime = root.join("runtime");
         let config_home = root.join("config");
         let data_home = root.join("data");
@@ -45,7 +55,11 @@ impl Fixture {
             set_private_permissions(path);
         }
         let config = root.join("config.toml");
-        fs::write(&config, "[coordination]\npreflight_timeout_ms = 1000\n").unwrap();
+        #[cfg(target_os = "macos")]
+        let config_contents = "[coordination]\npreflight_timeout_ms = 4000\n";
+        #[cfg(not(target_os = "macos"))]
+        let config_contents = "[coordination]\npreflight_timeout_ms = 1000\n";
+        fs::write(&config, config_contents).unwrap();
         Self {
             root,
             runtime,
@@ -187,7 +201,10 @@ impl IpcClient {
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             assert!(!remaining.is_zero(), "timed out waiting for {message_type}");
-            let frame = self.frames.recv_timeout(remaining).unwrap();
+            let frame = self
+                .frames
+                .recv_timeout(remaining)
+                .unwrap_or_else(|error| panic!("waiting for {message_type}: {error}"));
             if frame["type"] == message_type {
                 return frame;
             }

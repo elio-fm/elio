@@ -2,7 +2,7 @@ use super::FileOperationsState;
 use std::{
     fs,
     io::ErrorKind,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 #[derive(Clone, Debug)]
@@ -71,9 +71,10 @@ impl FileOperationsState {
             }
             return None;
         }
-        if new_name.contains('/') {
+        let mut components = Path::new(&new_name).components();
+        if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some() {
             if let Some(rename) = &mut self.rename {
-                rename.error = Some("Name cannot contain /".to_string());
+                rename.error = Some("Name must be a single filename".to_string());
             }
             return None;
         }

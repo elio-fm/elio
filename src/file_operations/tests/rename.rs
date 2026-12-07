@@ -147,3 +147,15 @@ fn editing_name_during_preflight_does_not_apply_stale_plan() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(windows)]
+#[test]
+fn prepared_rename_rejects_windows_path_escape_before_preflight() {
+    let mut state = crate::file_operations::FileOperationsState::default();
+    state.open_rename_prompt("source.txt".into(), false);
+    for name in [r"sub\other.txt", r"\rooted.txt", "C:relative.txt"] {
+        state.rename_overlay_mut().unwrap().input = name.into();
+        assert!(state.prepare_rename_names().is_none(), "{name}");
+        assert_eq!(state.rename_error(), Some("Name must be a single filename"));
+    }
+}

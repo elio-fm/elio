@@ -14,7 +14,7 @@ use crate::{
     file_operations::{ClipOp, PasteRequest, RenameOp, RenamePlan, TrashOverlay},
 };
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -79,8 +79,13 @@ pub(crate) struct CoordinationState {
     cancelled: HashMap<RequestId, OperationRef>,
     awaiting_broker: Option<AwaitingBroker>,
     trash_jobs: HashMap<u64, OperationRef>,
+    trash_published: HashMap<u64, HashSet<PathBuf>>,
+    unprotected_trash_jobs: HashSet<u64>,
     pending_reconciliation: VecDeque<(OperationId, Vec<NativePath>)>,
     paste_jobs: HashMap<u64, OperationRef>,
+    unprotected_paste_jobs: HashSet<u64>,
+    event_reconciliation_token: Option<u64>,
+    buffered_events: VecDeque<VerifiedEvent>,
     pending_terminals: VecDeque<TerminalOutcome>,
 }
 
@@ -108,8 +113,13 @@ impl App {
             cancelled: HashMap::new(),
             awaiting_broker: None,
             trash_jobs: HashMap::new(),
+            trash_published: HashMap::new(),
+            unprotected_trash_jobs: HashSet::new(),
             pending_reconciliation: VecDeque::new(),
             paste_jobs: HashMap::new(),
+            unprotected_paste_jobs: HashSet::new(),
+            event_reconciliation_token: None,
+            buffered_events: VecDeque::new(),
             pending_terminals: VecDeque::new(),
         });
     }
@@ -319,7 +329,32 @@ impl App {
     }
 
     pub(crate) fn process_coordination_notifications(&mut self) -> bool {
+        let active_load_token = self
+            .file_browser
+            .directory_runtime
+            .pending_load
+            .as_ref()
+            .map(|load| load.token);
+        let mut pause_events = self
+            .coordination
+            .as_ref()
+            .and_then(|state| state.event_reconciliation_token)
+            .is_some_and(|token| active_load_token == Some(token));
+        if !pause_events && let Some(state) = self.coordination.as_mut() {
+            state.event_reconciliation_token = None;
+        }
         let mut changed = false;
+        while !pause_events {
+            let event = self
+                .coordination
+                .as_mut()
+                .and_then(|state| state.buffered_events.pop_front());
+            let Some(event) = event else {
+                break;
+            };
+            pause_events = self.apply_coordination_event(event);
+            changed = true;
+        }
         while let Some(notice) = self
             .coordination
             .as_ref()
@@ -332,7 +367,7 @@ impl App {
                         state.awaiting_broker.take()
                     });
                     if ready.reconciliation_required {
-                        self.reconcile_coordination(&[]);
+                        pause_events |= self.begin_coordination_reconciliation(&[]);
                     }
                     if let Some(awaiting) = awaiting
                         && let Err(error) = self.begin_coordinated(
@@ -373,11 +408,17 @@ impl App {
                     changed = true;
                 }
                 Notice::VerifiedEvent(event) => {
-                    self.apply_coordination_event(event);
+                    if pause_events {
+                        if let Some(state) = self.coordination.as_mut() {
+                            state.buffered_events.push_back(event);
+                        }
+                    } else {
+                        pause_events = self.apply_coordination_event(event);
+                    }
                     changed = true;
                 }
                 Notice::Reconciliation(reconciliation) => {
-                    self.reconcile_coordination(&reconciliation.roots);
+                    pause_events |= self.begin_coordination_reconciliation(&reconciliation.roots);
                     changed = true;
                 }
                 Notice::Disconnected(_) => {
@@ -399,7 +440,7 @@ impl App {
                             },
                         );
                     }
-                    self.reconcile_coordination(&[]);
+                    pause_events |= self.begin_coordination_reconciliation(&[]);
                     changed = true;
                 }
                 Notice::Error(error) => {
@@ -608,13 +649,25 @@ impl App {
                 self.apply_coordinated_bulk_rename(plan, editor, reference)
             }
             PendingMutation::Paste(request) => {
+                let unprotected_move =
+                    request.op == ClipOp::Cut
+                        && request
+                            .planned_destinations
+                            .as_ref()
+                            .is_some_and(|destinations| {
+                                request.paths.iter().zip(destinations).any(
+                                    |(source, destination)| {
+                                        destination.as_ref().is_some_and(|path| path != source)
+                                    },
+                                )
+                            });
                 if self.job_scheduler.submit_paste(request.clone()) {
-                    if let Some(reference) = reference {
-                        self.coordination
-                            .as_mut()
-                            .expect("preflight state exists")
-                            .paste_jobs
-                            .insert(request.token, reference.clone());
+                    if let Some(state) = self.coordination.as_mut() {
+                        if let Some(reference) = reference {
+                            state.paste_jobs.insert(request.token, reference.clone());
+                        } else if unprotected_move && !state.ready {
+                            state.unprotected_paste_jobs.insert(request.token);
+                        }
                     }
                 } else {
                     self.file_operations.abort_paste_preflight(&request);
@@ -683,12 +736,12 @@ impl App {
         );
         if self.job_scheduler.submit_trash(request.clone()) {
             self.file_browser.selected_paths.clear();
-            if let Some(reference) = reference {
-                self.coordination
-                    .as_mut()
-                    .expect("coordinated trash has coordination state")
-                    .trash_jobs
-                    .insert(request.token, reference.clone());
+            if let Some(state) = self.coordination.as_mut() {
+                if let Some(reference) = reference {
+                    state.trash_jobs.insert(request.token, reference.clone());
+                } else if !state.ready {
+                    state.unprotected_trash_jobs.insert(request.token);
+                }
             }
         } else {
             self.file_operations.finish_trash_job(&[]);
@@ -720,6 +773,21 @@ impl App {
                 );
             }
             self.status = "Rename cancelled".into();
+            return Ok(());
+        }
+        let rechecked = self.file_operations.prepare_rename_plan(
+            plan.destination.parent().unwrap_or_else(|| Path::new(".")),
+            Some(plan.source.clone()),
+        );
+        if rechecked.as_ref() != Some(&plan) {
+            let reason = self.file_operations.rename_error().map(str::to_owned);
+            if let Some(reference) = reference {
+                self.terminal(reference, TerminalStatus::Aborted, reason.clone());
+            }
+            self.status = self.status_after_unprotected_operation(
+                reason.unwrap_or_else(|| "Rename changed; review and retry".into()),
+                reference,
+            );
             return Ok(());
         }
         let Some(completion) = self.file_operations.apply_rename_plan(&plan) else {
@@ -784,6 +852,36 @@ impl App {
             self.status = "Rename cancelled".into();
             return Ok(());
         }
+        let recheck_failure = if editor {
+            match self.file_operations.prepare_editor_rename_plan() {
+                Ok(Some(current)) if current == plan => None,
+                Err(error) => Some(error),
+                _ => Some("Rename changed during safety check; review and retry".into()),
+            }
+        } else {
+            match self.file_operations.prepare_bulk_rename_plan() {
+                Some(current) if current == plan => None,
+                Some(_) => Some("Rename changed during safety check; review and retry".into()),
+                None => Some(
+                    self.file_operations
+                        .bulk_rename_overlay_mut()
+                        .and_then(|overlay| overlay.line_errors.get(overlay.cursor_line))
+                        .and_then(Option::as_ref)
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            "Rename changed during safety check; review and retry".into()
+                        }),
+                ),
+            }
+        };
+        if let Some(reason) = recheck_failure {
+            if let Some(reference) = reference {
+                self.terminal(reference, TerminalStatus::Aborted, Some(reason.clone()));
+            }
+            self.set_bulk_rename_error(editor, &reason);
+            self.status = self.status_after_unprotected_operation(reason, reference);
+            return Ok(());
+        }
         let result = if editor {
             self.file_operations.apply_prepared_editor_rename(plan)
         } else {
@@ -824,19 +922,21 @@ impl App {
                         Some(failure.status.clone()),
                     );
                 }
-                if editor {
-                    if let Some(overlay) = self.file_operations.editor_rename_confirm_overlay_mut()
-                    {
-                        overlay.error = Some(failure.status.clone());
-                    }
-                } else if let Some(overlay) = self.file_operations.bulk_rename_overlay_mut() {
-                    let cursor = overlay.cursor_line;
-                    if let Some(line) = overlay.line_errors.get_mut(cursor) {
-                        *line = Some(failure.status.clone());
-                    }
-                }
+                self.set_bulk_rename_error(editor, &failure.status);
                 self.status = self.status_after_unprotected_operation(failure.status, reference);
                 Ok(())
+            }
+        }
+    }
+    fn set_bulk_rename_error(&mut self, editor: bool, status: &str) {
+        if editor {
+            if let Some(overlay) = self.file_operations.editor_rename_confirm_overlay_mut() {
+                overlay.error = Some(status.to_owned());
+            }
+        } else if let Some(overlay) = self.file_operations.bulk_rename_overlay_mut() {
+            let cursor = overlay.cursor_line;
+            if let Some(line) = overlay.line_errors.get_mut(cursor) {
+                *line = Some(status.to_owned());
             }
         }
     }
@@ -845,18 +945,39 @@ impl App {
         &mut self,
         build: &TrashBuild,
     ) -> anyhow::Result<Option<String>> {
-        if !build.done {
-            return Ok(None);
-        }
-        let reference = self
-            .coordination
-            .as_mut()
-            .and_then(|state| state.trash_jobs.remove(&build.token));
-        let Some(reference) = reference else {
+        let Some(state) = self.coordination.as_mut() else {
             return Ok(None);
         };
-        for committed in &build.committed {
-            let source = NativePath::new(committed.source.clone())?;
+        let reference = if build.done {
+            state.trash_jobs.remove(&build.token)
+        } else {
+            state.trash_jobs.get(&build.token).cloned()
+        };
+        let unprotected = build.done && state.unprotected_trash_jobs.remove(&build.token);
+        let mut newly_committed = Vec::new();
+        if reference.is_some() {
+            let published = state.trash_published.entry(build.token).or_default();
+            newly_committed.extend(
+                build
+                    .committed
+                    .iter()
+                    .filter(|committed| published.insert(committed.source.clone()))
+                    .cloned(),
+            );
+        }
+        if build.done {
+            state.trash_published.remove(&build.token);
+        }
+        let Some(reference) = reference else {
+            return Ok(unprotected.then(|| {
+                format!(
+                    "{}; {UNPROTECTED_WARNING}",
+                    build.status.clone().unwrap_or_default()
+                )
+            }));
+        };
+        for committed in newly_committed {
+            let source = NativePath::new(committed.source)?;
             let item = if reference.operation == OperationKind::PermanentDelete {
                 VerifiedItem::PermanentDelete {
                     source,
@@ -865,15 +986,14 @@ impl App {
             } else {
                 VerifiedItem::Trash {
                     source,
-                    actual_destination: committed
-                        .destination
-                        .clone()
-                        .map(NativePath::new)
-                        .transpose()?,
+                    actual_destination: committed.destination.map(NativePath::new).transpose()?,
                     subtree: committed.subtree,
                 }
             };
             self.verified(&reference, item);
+        }
+        if !build.done {
+            return Ok(None);
         }
         if !build.uncertain_roots.is_empty() {
             self.uncertain(&reference, &build.uncertain_roots)?;
@@ -920,16 +1040,27 @@ impl App {
         Ok(())
     }
 
-    pub(crate) fn coordinated_paste_result(&mut self, build: &PasteBuild) {
+    pub(crate) fn coordinated_paste_result(&mut self, build: &PasteBuild) -> Option<String> {
         if !build.done {
-            return;
+            return None;
         }
-        let reference = self
+        let (reference, unprotected) = self
             .coordination
             .as_mut()
-            .and_then(|state| state.paste_jobs.remove(&build.token));
+            .map(|state| {
+                (
+                    state.paste_jobs.remove(&build.token),
+                    state.unprotected_paste_jobs.remove(&build.token),
+                )
+            })
+            .unwrap_or_default();
         let Some(reference) = reference else {
-            return;
+            return unprotected.then(|| {
+                format!(
+                    "{}; {UNPROTECTED_WARNING}",
+                    build.status.clone().unwrap_or_default()
+                )
+            });
         };
         for committed in &build.committed {
             self.verified(
@@ -956,6 +1087,13 @@ impl App {
             ),
             build.status.clone(),
         );
+        (!reference.publish_paths || self.coordination.as_ref().is_some_and(|state| !state.ready))
+            .then(|| {
+                self.status_after_unprotected_operation(
+                    build.status.clone().unwrap_or_default(),
+                    Some(&reference),
+                )
+            })
     }
 
     fn terminal(
@@ -1029,13 +1167,13 @@ impl App {
         }
     }
 
-    fn apply_coordination_event(&mut self, event: VerifiedEvent) {
+    fn apply_coordination_event(&mut self, event: VerifiedEvent) -> bool {
         let (duplicate, reconcile) = {
             let Some(state) = self.coordination.as_mut() else {
-                return;
+                return false;
             };
             if event.origin_id == state.origin_id {
-                return;
+                return false;
             }
             // ponytail: retain at most 1024 origins; rescan on eviction instead of durable replay.
             let overflow = state.seen.len() >= 1024 && !state.seen.contains_key(&event.origin_id);
@@ -1058,11 +1196,10 @@ impl App {
             (duplicate, overflow || invalid)
         };
         if duplicate {
-            return;
+            return false;
         }
         if reconcile {
-            self.reconcile_coordination(&[]);
-            return;
+            return self.begin_coordination_reconciliation(&[]);
         }
         let (source, destination, subtree, follow_destination) = match &event.item {
             VerifiedItem::Rename {
@@ -1099,9 +1236,24 @@ impl App {
         } else {
             None
         };
+        let cwd = self.file_browser.cwd.clone();
+        let reselect_path = self
+            .file_browser
+            .selected_entry()
+            .map(|entry| entry.path.as_path())
+            .filter(|path| *path == source || subtree && path.starts_with(source))
+            .and_then(|path| {
+                navigation_destination.map(|destination| {
+                    destination.join(
+                        path.strip_prefix(source)
+                            .expect("matching event paths have the source prefix"),
+                    )
+                })
+            });
         self.tabs
             .apply_coordination_change(source, navigation_destination, subtree);
-        let cwd = self.file_browser.cwd.clone();
+        self.file_browser
+            .apply_coordination_change(source, navigation_destination, subtree);
         if subtree && cwd.starts_with(source) {
             let target = navigation_destination
                 .and_then(|path| {
@@ -1121,13 +1273,34 @@ impl App {
                 if navigation_destination.is_none() {
                     self.status = format!("Directory removed; moved to {}", target.display());
                 }
-                self.queue_coordination_navigation(target);
+                self.queue_coordination_navigation(target, reselect_path);
             }
         } else if source.parent() == Some(cwd.as_path())
             || destination.and_then(Path::parent) == Some(cwd.as_path())
         {
-            let _ = self.queue_directory_reload(true);
+            let reloaded = self.queue_directory_reload(true).is_ok();
+            if reloaded
+                && let Some(path) = reselect_path
+                && let Some(load) = self.file_browser.directory_runtime.pending_load.as_mut()
+            {
+                load.reselect_path = Some(path);
+            }
         }
+        false
+    }
+
+    fn begin_coordination_reconciliation(&mut self, roots: &[NativePath]) -> bool {
+        self.reconcile_coordination(roots);
+        let token = self
+            .file_browser
+            .directory_runtime
+            .pending_load
+            .as_ref()
+            .map(|load| load.token);
+        if let Some(state) = self.coordination.as_mut() {
+            state.event_reconciliation_token = token;
+        }
+        token.is_some()
     }
 
     fn reconcile_coordination(&mut self, roots: &[NativePath]) {
@@ -1151,12 +1324,12 @@ impl App {
             } else if let Some(target) = cwd.ancestors().find(|path| path.is_dir()) {
                 let target = target.to_path_buf();
                 self.status = format!("Directory removed; moved to {}", target.display());
-                self.queue_coordination_navigation(target);
+                self.queue_coordination_navigation(target, None);
             }
         }
     }
 
-    fn queue_coordination_navigation(&mut self, target: PathBuf) {
+    fn queue_coordination_navigation(&mut self, target: PathBuf, reselect_path: Option<PathBuf>) {
         let cwd = self.file_browser.cwd.clone();
         let _ = self.queue_directory_load(PendingDirectoryLoad {
             token: 0,
@@ -1164,7 +1337,7 @@ impl App {
             previous_cwd: cwd,
             previous_selected_path: None,
             previous_selection_name: None,
-            reselect_path: None,
+            reselect_path,
             history_mode: DirectoryHistoryMode::None,
             refresh_search: true,
             completion: DirectoryLoadCompletion::Keep,
@@ -1247,6 +1420,15 @@ mod tests {
             expires: Instant::now(),
         }
     }
+    fn reference(operation: OperationKind, publish_paths: bool) -> OperationRef {
+        OperationRef {
+            operation_id: OperationId::new("operation"),
+            request_id: RequestId::new("request"),
+            operation,
+            target_count: 1,
+            publish_paths,
+        }
+    }
 
     #[test]
     fn completion_distinguishes_abort_partial_and_uncertain() {
@@ -1270,6 +1452,275 @@ mod tests {
             completion_status(0, 2, true, true),
             TerminalStatus::Uncertain
         );
+    }
+    #[test]
+    fn single_rename_recheck_rejection_is_aborted() {
+        let (root, mut app, plan) = prepared_rename("single-recheck");
+        app.enable_coordination();
+        app.file_operations.rename_overlay_mut().unwrap().input = "changed".into();
+        let reference = reference(OperationKind::Rename, true);
+
+        app.apply_coordinated_rename(plan, false, Some(&reference))
+            .unwrap();
+
+        assert_eq!(
+            app.coordination
+                .as_ref()
+                .unwrap()
+                .pending_terminals
+                .back()
+                .unwrap()
+                .status,
+            TerminalStatus::Aborted
+        );
+        assert!(root.join("old").exists());
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bulk_rename_recheck_rejection_is_aborted() {
+        let root = std::env::temp_dir().join(format!(
+            "elio-coordination-bulk-recheck-{}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("old");
+        fs::write(&source, b"content").unwrap();
+        let mut app = App::new_at(root.clone()).unwrap();
+        app.file_browser.selected_paths.insert(source.clone());
+        app.open_bulk_rename_prompt();
+        app.file_operations
+            .bulk_rename_overlay_mut()
+            .unwrap()
+            .new_names[0] = "new".into();
+        let plan = app.file_operations.prepare_bulk_rename_plan().unwrap();
+        app.file_operations
+            .bulk_rename_overlay_mut()
+            .unwrap()
+            .new_names[0] = "changed".into();
+        app.enable_coordination();
+        let reference = reference(OperationKind::Rename, true);
+
+        app.apply_coordinated_bulk_rename(plan, false, Some(&reference))
+            .unwrap();
+
+        assert_eq!(
+            app.coordination
+                .as_ref()
+                .unwrap()
+                .pending_terminals
+                .back()
+                .unwrap()
+                .status,
+            TerminalStatus::Aborted
+        );
+        assert!(source.exists());
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn trash_commit_is_published_once_before_final_cleanup_status() {
+        let (root, mut app, _) = prepared_rename("early-trash-event");
+        app.enable_coordination();
+        let token = 41;
+        app.coordination
+            .as_mut()
+            .unwrap()
+            .trash_jobs
+            .insert(token, reference(OperationKind::PermanentDelete, true));
+        let commit = crate::filesystem::TrashCommit {
+            source: root.join("old"),
+            destination: None,
+            subtree: false,
+        };
+
+        app.coordinated_trash_result(&TrashBuild {
+            token,
+            completed: 1,
+            done: false,
+            stopped_early: false,
+            status: None,
+            committed: vec![commit.clone()],
+            uncertain_roots: Vec::new(),
+        })
+        .unwrap();
+        assert_eq!(app.coordination.as_ref().unwrap().sequence, 1);
+
+        app.coordinated_trash_result(&TrashBuild {
+            token,
+            completed: 1,
+            done: true,
+            stopped_early: false,
+            status: Some("Permanently deleted \"old\"; warning: cleanup failed".into()),
+            committed: vec![commit],
+            uncertain_roots: Vec::new(),
+        })
+        .unwrap();
+        assert_eq!(app.coordination.as_ref().unwrap().sequence, 1);
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn async_unprotected_results_keep_the_warning_after_reconnect() {
+        let (root, mut app, _) = prepared_rename("async-warning");
+        app.enable_coordination();
+        let state = app.coordination.as_mut().unwrap();
+        state.ready = true;
+        state.unprotected_trash_jobs.insert(7);
+        state
+            .paste_jobs
+            .insert(8, reference(OperationKind::Move, false));
+
+        let trash_status = app
+            .coordinated_trash_result(&TrashBuild {
+                token: 7,
+                completed: 1,
+                done: true,
+                stopped_early: false,
+                status: Some("Permanently deleted \"old\"".into()),
+                committed: Vec::new(),
+                uncertain_roots: Vec::new(),
+            })
+            .unwrap()
+            .unwrap();
+        let paste_status = app
+            .coordinated_paste_result(&PasteBuild {
+                token: 8,
+                completed: 1,
+                done: true,
+                stopped_early: false,
+                status: Some("Moved 1 item".into()),
+                destination_paths: Vec::new(),
+                committed: Vec::new(),
+                uncertain_roots: Vec::new(),
+            })
+            .unwrap();
+
+        assert!(trash_status.contains(UNPROTECTED_WARNING));
+        assert!(paste_status.contains(UNPROTECTED_WARNING));
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn active_event_rebases_history_selection_and_reload_target() {
+        let root = std::env::temp_dir().join(format!(
+            "elio-coordination-active-event-{}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("old");
+        let destination = root.join("new");
+        fs::write(&source, b"content").unwrap();
+        let mut app = App::new_at(root.clone()).unwrap();
+        app.file_browser.selected = app
+            .file_browser
+            .entries
+            .iter()
+            .position(|entry| entry.path == source)
+            .unwrap();
+        app.file_browser.selected_paths.insert(source.clone());
+        app.file_browser
+            .directory_history
+            .back
+            .push(crate::file_browser::HistoryEntry {
+                cwd: root.clone(),
+                selected_path: Some(source.clone()),
+            });
+        fs::rename(&source, &destination).unwrap();
+        app.enable_coordination();
+
+        assert!(!app.apply_coordination_event(VerifiedEvent {
+            origin_id: OriginId::new("remote"),
+            operation_id: OperationId::new("rename"),
+            event_id: EventId::new("event-1"),
+            sequence: 1,
+            item: VerifiedItem::Rename {
+                source: NativePath::new(source).unwrap(),
+                actual_destination: NativePath::new(destination.clone()).unwrap(),
+                subtree: false,
+            },
+        }));
+
+        assert!(app.file_browser.selected_paths.contains(&destination));
+        assert_eq!(
+            app.file_browser.directory_history.back[0].selected_path,
+            Some(destination.clone())
+        );
+        assert_eq!(
+            app.file_browser
+                .directory_runtime
+                .pending_load
+                .as_ref()
+                .and_then(|load| load.reselect_path.as_ref()),
+            Some(&destination)
+        );
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sequence_gap_pauses_events_without_following_the_gap_event() {
+        let root = std::env::temp_dir().join(format!(
+            "elio-coordination-gap-{}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let mut app = App::new_at(root.clone()).unwrap();
+        app.enable_coordination();
+        let origin = OriginId::new("remote-gap");
+        app.coordination
+            .as_mut()
+            .unwrap()
+            .seen
+            .insert(origin.clone(), (1, EventId::new("event-1")));
+
+        assert!(app.apply_coordination_event(VerifiedEvent {
+            origin_id: origin,
+            operation_id: OperationId::new("rename"),
+            event_id: EventId::new("event-3"),
+            sequence: 3,
+            item: VerifiedItem::Rename {
+                source: NativePath::new(root.clone()).unwrap(),
+                actual_destination: NativePath::new(root.join("fake-destination")).unwrap(),
+                subtree: true,
+            },
+        }));
+
+        assert_eq!(app.file_browser.cwd, root);
+        app.coordination
+            .as_mut()
+            .unwrap()
+            .buffered_events
+            .push_back(VerifiedEvent {
+                origin_id: OriginId::new("remote-gap"),
+                operation_id: OperationId::new("rename"),
+                event_id: EventId::new("event-4"),
+                sequence: 4,
+                item: VerifiedItem::Rename {
+                    source: NativePath::new(root.clone()).unwrap(),
+                    actual_destination: NativePath::new(root.join("later-fake")).unwrap(),
+                    subtree: true,
+                },
+            });
+        app.process_coordination_notifications();
+        assert_eq!(app.coordination.as_ref().unwrap().buffered_events.len(), 1);
+
+        assert!(
+            app.coordination
+                .as_ref()
+                .unwrap()
+                .event_reconciliation_token
+                .is_some()
+        );
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

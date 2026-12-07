@@ -309,10 +309,8 @@ where
                 "\"{}\" destination changed after approval",
                 file_name
             ));
-            if !send_paste_progress(result_tx, request.token, completed, &mut last_progress_at) {
-                break;
-            }
-            continue;
+            let _ = send_paste_progress(result_tx, request.token, completed, &mut last_progress_at);
+            break;
         }
         let ok = match request.op {
             ClipOp::Yank => match copy_recursive(src, &dest, false) {
@@ -425,10 +423,7 @@ fn move_across_devices_with<F>(
 where
     F: FnOnce(&Path, bool) -> std::io::Result<()>,
 {
-    if let Err(error) = copy_recursive(src, dest, true) {
-        remove_destination_entry(dest);
-        return Err(CutMoveError::Failed(error));
-    }
+    copy_recursive(src, dest, true).map_err(CutMoveError::Failed)?;
     remove_source(src, subtree).map_err(CutMoveError::CopiedSourceRemoval)
 }
 
@@ -438,14 +433,6 @@ fn remove_source_entry(src: &Path, subtree: bool) -> std::io::Result<()> {
     } else {
         fs::remove_file(src)
     }
-}
-
-fn remove_destination_entry(dest: &Path) {
-    let _ = if fs::symlink_metadata(dest).is_ok_and(|metadata| metadata.file_type().is_dir()) {
-        fs::remove_dir_all(dest)
-    } else {
-        fs::remove_file(dest)
-    };
 }
 
 fn add_affected_parent_roots(src: &Path, dest: &Path, roots: &mut Vec<PathBuf>) {
@@ -471,7 +458,7 @@ fn copy_recursive(src: &Path, dest: &Path, keep_symlinks: bool) -> anyhow::Resul
         anyhow::bail!("Cannot paste a folder into itself");
     }
     if src.is_dir() {
-        fs::create_dir_all(dest)
+        fs::create_dir(dest)
             .map_err(|e| anyhow::anyhow!("Cannot create directory \"{}\": {e}", dest.display()))?;
         for entry_result in fs::read_dir(src)
             .map_err(|e| anyhow::anyhow!("Cannot read \"{}\": {e}", src.display()))?
@@ -488,13 +475,23 @@ fn copy_recursive(src: &Path, dest: &Path, keep_symlinks: bool) -> anyhow::Resul
             anyhow::anyhow!("Cannot set permissions on \"{}\": {e}", dest.display())
         })?;
     } else {
-        fs::copy(src, dest).map_err(|e| {
+        let copy_error = |e| {
             anyhow::anyhow!(
                 "Cannot copy \"{}\" to \"{}\": {e}",
                 src.display(),
                 dest.display()
             )
-        })?;
+        };
+        let mut source = fs::File::open(src).map_err(copy_error)?;
+        let mut destination = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dest)
+            .map_err(copy_error)?;
+        std::io::copy(&mut source, &mut destination).map_err(copy_error)?;
+        let permissions = source.metadata().map_err(copy_error)?.permissions();
+        drop(destination);
+        fs::set_permissions(dest, permissions).map_err(copy_error)?;
     }
     Ok(())
 }

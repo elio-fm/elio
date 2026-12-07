@@ -4,7 +4,6 @@ mod support;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-#[cfg(not(target_os = "freebsd"))]
 use std::os::unix::process::CommandExt;
 use std::{
     fs,
@@ -25,6 +24,8 @@ use support::elio;
 const TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(not(target_os = "freebsd"))]
 const TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(target_os = "freebsd")]
+static OPENPTY_LOCK: Mutex<()> = Mutex::new(());
 
 struct Fixture {
     root: PathBuf,
@@ -37,7 +38,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let root = support::temp_path("coordination-trash");
+        let root = support::temp_path("trash");
         #[cfg(target_os = "macos")]
         let root = PathBuf::from("/private/tmp").join(root.file_name().unwrap());
         let runtime = root.join("runtime");
@@ -96,7 +97,7 @@ impl IpcClient {
             .arg("ipc")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::inherit());
         let mut child = command.spawn().unwrap();
         let input = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -207,19 +208,23 @@ impl Tui {
         let size_ptr = &size as *const _;
         #[cfg(not(target_os = "linux"))]
         let size_ptr = &mut size as *mut _;
-        unsafe {
-            assert_eq!(
-                libc::openpty(
-                    &mut master,
-                    &mut slave,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    size_ptr,
-                ),
-                0
-            );
+        {
+            // FreeBSD openpty uses ptsname's process-global buffer while opening the slave.
+            #[cfg(target_os = "freebsd")]
+            let _openpty = OPENPTY_LOCK.lock().unwrap();
+            unsafe {
+                assert_eq!(
+                    libc::openpty(
+                        &mut master,
+                        &mut slave,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        size_ptr,
+                    ),
+                    0
+                );
+            }
         }
-        #[cfg(not(target_os = "freebsd"))]
         let controlling_tty = unsafe { libc::dup(slave) };
         let slave_file = unsafe { fs::File::from_raw_fd(slave) };
         let stdout = slave_file.try_clone().unwrap();
@@ -248,7 +253,16 @@ impl Tui {
             .stdin(Stdio::from(slave_file))
             .stdout(Stdio::from(stdout))
             .stderr(Stdio::null());
-        // FreeBSD's virtualized PTY may reject a new controlling session; the slave is already stdio.
+        // Use FreeBSD's native controlling-PTY setup for the child session.
+        #[cfg(target_os = "freebsd")]
+        unsafe {
+            command.pre_exec(move || {
+                if libc::login_tty(controlling_tty) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
         #[cfg(not(target_os = "freebsd"))]
         unsafe {
             command.pre_exec(move || {
@@ -267,10 +281,7 @@ impl Tui {
             });
         }
         let child = command.spawn().unwrap();
-        #[cfg(not(target_os = "freebsd"))]
-        unsafe {
-            libc::close(controlling_tty)
-        };
+        unsafe { libc::close(controlling_tty) };
         Self {
             child,
             input,

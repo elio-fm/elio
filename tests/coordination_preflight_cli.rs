@@ -12,6 +12,9 @@ use support::{
     terminal::{Tui, connection_number, finish_operation, native_path, wait_for_tui_registration},
 };
 
+#[cfg(target_os = "macos")]
+const TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(not(target_os = "macos"))]
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 fn reply(

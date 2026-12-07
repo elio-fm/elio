@@ -101,6 +101,22 @@ fn source_contains_destination_only_blocks_directory_descendants() {
     fs::remove_dir_all(&root).expect("failed to remove temp root");
 }
 
+#[test]
+fn copy_recursive_does_not_overwrite_existing_destination_entry() {
+    let root = temp_path("exclusive-copy");
+    let source = root.join("source.txt");
+    let destination_dir = root.join("destination");
+    let destination = destination_dir.join("source.txt");
+    fs::create_dir_all(&destination_dir).unwrap();
+    fs::write(&source, "source").unwrap();
+    fs::write(&destination, "bystander").unwrap();
+
+    assert!(copy_recursive(&source, &destination, false).is_err());
+    assert_eq!(fs::read_to_string(source).unwrap(), "source");
+    assert_eq!(fs::read_to_string(destination).unwrap(), "bystander");
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn copy_recursive_for_move_keeps_symlinks_and_folder_permissions() {
@@ -179,9 +195,9 @@ fn cut_reports_only_verified_partial_moves() {
     fs::write(&blocked_destination, "occupied").unwrap();
     fs::write(&no_op, "same").unwrap();
     let request = cut_request(
-        vec![moved_source.clone(), blocked_source.clone(), no_op.clone()],
+        vec![moved_source.clone(), no_op.clone(), blocked_source.clone()],
         destination.clone(),
-        vec![moved_destination.clone(), blocked_destination, no_op],
+        vec![moved_destination.clone(), no_op, blocked_destination],
     );
     let result = run_test_paste(&request);
     assert_eq!(result.completed, 1);
@@ -198,6 +214,117 @@ fn cut_reports_only_verified_partial_moves() {
     assert!(result.uncertain_roots.is_empty());
     assert!(!moved_source.exists() && moved_destination.join("child.txt").exists());
     assert!(blocked_source.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn changed_cut_destination_stops_later_items_after_verified_success() {
+    let root = temp_path("changed-destination");
+    let sources = root.join("sources");
+    let destination_dir = root.join("destination");
+    let first = sources.join("first.txt");
+    let changed = sources.join("changed.txt");
+    let later = sources.join("later.txt");
+    let first_destination = destination_dir.join("first.txt");
+    let changed_destination = destination_dir.join("changed.txt");
+    let later_destination = destination_dir.join("later.txt");
+    fs::create_dir_all(&sources).unwrap();
+    fs::create_dir_all(&destination_dir).unwrap();
+    fs::write(&first, "first").unwrap();
+    fs::write(&changed, "changed source").unwrap();
+    fs::write(&later, "later").unwrap();
+    let request = cut_request(
+        vec![first.clone(), changed.clone(), later.clone()],
+        destination_dir,
+        vec![
+            first_destination.clone(),
+            changed_destination.clone(),
+            later_destination.clone(),
+        ],
+    );
+    let (sender, _receiver) = mpsc::channel();
+    let mut move_calls = 0;
+
+    let result = run_paste_with(
+        &request,
+        &sender,
+        &AtomicBool::new(false),
+        &AtomicU64::new(0),
+        |src, dest, subtree| {
+            move_calls += 1;
+            let result = move_cut_entry(src, dest, subtree);
+            if result.is_ok() {
+                assert!(!src.exists() && dest.exists());
+                fs::write(&changed_destination, "bystander").unwrap();
+            }
+            result
+        },
+    );
+
+    assert_eq!(move_calls, 1);
+    assert_eq!(result.completed, 1);
+    assert_eq!(result.errors.len(), 1);
+    assert_eq!(result.destination_paths, vec![first_destination.clone()]);
+    assert_eq!(
+        result.committed,
+        vec![PasteCommit {
+            source: first.clone(),
+            destination: first_destination.clone(),
+            subtree: false,
+        }]
+    );
+    assert!(!first.exists());
+    assert_eq!(fs::read_to_string(first_destination).unwrap(), "first");
+    assert_eq!(fs::read_to_string(changed).unwrap(), "changed source");
+    assert_eq!(
+        fs::read_to_string(changed_destination).unwrap(),
+        "bystander"
+    );
+    assert_eq!(fs::read_to_string(later).unwrap(), "later");
+    assert!(!later_destination.exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn failed_cross_device_copy_preserves_racing_bystander_and_reports_roots() {
+    let root = temp_path("racing-bystander");
+    let source_dir = root.join("sources");
+    let destination_dir = root.join("destination");
+    let source = source_dir.join("report.txt");
+    let destination = destination_dir.join("report.txt");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&destination_dir).unwrap();
+    fs::write(&source, "report").unwrap();
+    let request = cut_request(
+        vec![source.clone()],
+        destination_dir.clone(),
+        vec![destination.clone()],
+    );
+    let (sender, _receiver) = mpsc::channel();
+
+    let result = run_paste_with(
+        &request,
+        &sender,
+        &AtomicBool::new(false),
+        &AtomicU64::new(0),
+        |src, dest, subtree| {
+            fs::create_dir(dest).unwrap();
+            fs::write(dest.join("bystander.txt"), "bystander").unwrap();
+            move_across_devices_with(src, dest, subtree, |_, _| -> std::io::Result<()> {
+                panic!("an exclusive copy must not try to remove its source")
+            })
+        },
+    );
+
+    assert_eq!(result.completed, 0);
+    assert_eq!(result.errors.len(), 1);
+    assert!(result.committed.is_empty() && result.destination_paths.is_empty());
+    assert_eq!(result.uncertain_roots, vec![source_dir, destination_dir]);
+    assert_eq!(fs::read_to_string(source).unwrap(), "report");
+    assert_eq!(
+        fs::read_to_string(destination.join("bystander.txt")).unwrap(),
+        "bystander"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

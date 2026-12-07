@@ -243,13 +243,63 @@ fn coordination_never_follows_a_symlink_to_find_a_subtree() {
 }
 
 #[test]
-fn invalidated_parked_subtrees_escape_without_scanning() {
-    let (mut tabs, mut active) = tabs_with_parked(browser("/work/uncertain/child"));
+fn invalidation_preserves_existing_parked_state_and_relocates_deleted_cwd() {
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
-    tabs.invalidate_coordination(&[PathBuf::from("/other"), PathBuf::from("/work/uncertain")]);
+    let root = std::env::temp_dir().join(format!(
+        "elio-tabs-invalidation-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock should be after the Unix epoch")
+            .as_nanos()
+    ));
+    let coordination_root = root.join("target");
+    let existing = coordination_root.join("existing");
+    let deleted = coordination_root.join("deleted");
+    let selected = existing.join("selected");
+    fs::create_dir_all(&existing).expect("existing parked directory should be created");
+    fs::create_dir_all(&deleted).expect("deleted parked directory should be created");
+    fs::write(&selected, b"selected").expect("selected fixture should be written");
 
+    let mut existing_browser = FileBrowserState::new(existing.clone(), false, 2, false);
+    existing_browser.directory_view_memory.insert(
+        existing.clone(),
+        DirectoryViewMemory {
+            selected_path: Some(selected.clone()),
+            scroll_row: 7,
+        },
+    );
+    existing_browser.toggle_selected_path(selected.clone());
+    let mut tabs = BrowserTabs::new();
+    let mut active = FileBrowserState::new(root.clone(), false, 2, false);
+    tabs.open_after_active(&mut active, existing_browser);
+    tabs.open_after_active(
+        &mut active,
+        FileBrowserState::new(deleted.clone(), false, 2, false),
+    );
+    assert!(tabs.activate(&mut active, 0));
+    fs::remove_dir_all(&deleted).expect("parked directory should be deleted");
+
+    tabs.invalidate_coordination(std::slice::from_ref(&coordination_root));
+
+    assert_eq!(tabs.cwd_at(&active, 1), Some(existing.as_path()));
+    assert_eq!(tabs.cwd_at(&active, 2), Some(coordination_root.as_path()));
     assert!(tabs.activate(&mut active, 1));
-    assert_eq!(active.cwd, PathBuf::from("/work"));
+    assert_eq!(
+        active
+            .directory_view_memory
+            .get(&existing)
+            .and_then(|view| view.selected_path.as_deref()),
+        Some(selected.as_path())
+    );
+    assert_eq!(active.directory_view_memory[&existing].scroll_row, 7);
+    assert!(active.is_selected(&selected));
+
+    fs::remove_dir_all(root).expect("temporary fixture should be removed");
 }
 
 #[test]

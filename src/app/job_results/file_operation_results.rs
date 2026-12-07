@@ -80,7 +80,7 @@ impl App {
     }
 
     pub(super) fn apply_paste_job_result(&mut self, build: PasteBuild) -> bool {
-        self.coordinated_paste_result(&build);
+        let coordinated_status = self.coordinated_paste_result(&build);
         if !self.file_operations.paste_job_is_current(build.token) {
             return false;
         }
@@ -89,7 +89,7 @@ impl App {
             let dest_dir = completion
                 .dest_dir
                 .unwrap_or_else(|| self.file_browser.cwd.clone());
-            let status = build.status.unwrap_or_default();
+            let status = coordinated_status.unwrap_or_else(|| build.status.unwrap_or_default());
             let defer_reload_for_same_dest =
                 completion.next_queued_dest.as_deref() == Some(dest_dir.as_path());
             // Only reload in-place when the user is still in the destination directory and not

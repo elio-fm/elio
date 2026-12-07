@@ -14,6 +14,7 @@ pub(crate) const MAX_TABS: usize = 10;
 /// and makes a close renumbering a simple vector removal.
 pub(crate) struct BrowserTabs {
     tabs: Vec<Option<FileBrowserState>>,
+    coordination_warnings: Vec<bool>,
     active: usize,
 }
 
@@ -21,6 +22,7 @@ impl BrowserTabs {
     pub(crate) fn new() -> Self {
         Self {
             tabs: vec![None],
+            coordination_warnings: vec![false],
             active: 0,
         }
     }
@@ -78,6 +80,7 @@ impl BrowserTabs {
         self.tabs[self.active] = Some(std::mem::replace(active, new));
         self.active += 1;
         self.tabs.insert(self.active, None);
+        self.coordination_warnings.insert(self.active, false);
     }
 
     pub(crate) fn open_at_end(&mut self, active: &mut FileBrowserState, new: FileBrowserState) {
@@ -85,6 +88,7 @@ impl BrowserTabs {
         self.tabs[self.active] = Some(std::mem::replace(active, new));
         self.active = self.tabs.len();
         self.tabs.push(None);
+        self.coordination_warnings.push(false);
     }
 
     pub(crate) fn activate(&mut self, active: &mut FileBrowserState, index: usize) -> bool {
@@ -99,6 +103,10 @@ impl BrowserTabs {
         true
     }
 
+    pub(crate) fn take_active_coordination_warning(&mut self) -> bool {
+        std::mem::take(&mut self.coordination_warnings[self.active])
+    }
+
     /// Closes `index`, returning whether the active browser changed.
     pub(crate) fn close(&mut self, active: &mut FileBrowserState, index: usize) -> bool {
         if self.len() == 1 || index >= self.len() {
@@ -107,6 +115,7 @@ impl BrowserTabs {
 
         if index != self.active {
             self.tabs.remove(index);
+            self.coordination_warnings.remove(index);
             if index < self.active {
                 self.active -= 1;
             }
@@ -118,6 +127,7 @@ impl BrowserTabs {
             .take()
             .expect("inactive replacement tab always contains browser state");
         self.tabs.remove(self.active);
+        self.coordination_warnings.remove(self.active);
         self.active = if replacement < self.active {
             replacement
         } else {
@@ -141,41 +151,72 @@ impl BrowserTabs {
         destination: Option<&Path>,
         subtree: bool,
     ) {
-        for browser in self.tabs.iter_mut().flatten() {
-            if let Some(destination) = destination {
-                rebase_paths(browser, source, destination, subtree);
-            } else {
-                if subtree
-                    && path_matches(&browser.cwd, source, true)
-                    && let Some(parent) = source.parent().and_then(nearest_existing_directory)
-                {
-                    browser.cwd = parent.to_path_buf();
-                }
-                discard_paths(browser, |path| path_matches(path, source, subtree));
+        for (browser, warning) in self.tabs.iter_mut().zip(&mut self.coordination_warnings) {
+            let Some(browser) = browser else {
+                continue;
+            };
+            if destination.is_none()
+                && subtree
+                && path_matches(&browser.cwd, source, true)
+                && let Some(parent) = source.parent().and_then(nearest_existing_directory)
+            {
+                browser.cwd = parent.to_path_buf();
+                *warning = true;
             }
+            browser.apply_coordination_change(source, destination, subtree);
         }
     }
 
     pub(crate) fn invalidate_coordination(&mut self, roots: &[PathBuf]) {
         if roots.is_empty() {
-            for browser in self.tabs.iter_mut().flatten() {
+            for (browser, warning) in self.tabs.iter_mut().zip(&mut self.coordination_warnings) {
+                let Some(browser) = browser else {
+                    continue;
+                };
                 if !browser.cwd.is_dir()
                     && let Some(parent) = browser.cwd.parent().and_then(nearest_existing_directory)
                 {
                     browser.cwd = parent.to_path_buf();
+                    *warning = true;
                 }
                 discard_paths(browser, |path| !path.exists());
             }
             return;
         }
 
-        for browser in self.tabs.iter_mut().flatten() {
-            if let Some(parent) = browser.current_directory_escape_for_paths(roots) {
-                browser.cwd = parent;
+        for (browser, warning) in self.tabs.iter_mut().zip(&mut self.coordination_warnings) {
+            let Some(browser) = browser else {
+                continue;
+            };
+            if roots
+                .iter()
+                .any(|root| path_matches(&browser.cwd, root, true))
+                && !browser.cwd.is_dir()
+                && let Some(parent) = browser.cwd.parent().and_then(nearest_existing_directory)
+            {
+                browser.cwd = parent.to_path_buf();
+                *warning = true;
             }
             discard_paths(browser, |path| {
-                roots.iter().any(|root| path_matches(path, root, true))
+                roots
+                    .iter()
+                    .any(|root| path_matches(path, root, true) && !path.exists())
             });
+        }
+    }
+}
+
+impl FileBrowserState {
+    pub(crate) fn apply_coordination_change(
+        &mut self,
+        source: &Path,
+        destination: Option<&Path>,
+        subtree: bool,
+    ) {
+        if let Some(destination) = destination {
+            rebase_paths(self, source, destination, subtree);
+        } else {
+            discard_paths(self, |path| path_matches(path, source, subtree));
         }
     }
 }

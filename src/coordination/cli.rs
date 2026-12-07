@@ -1,8 +1,8 @@
 use super::{
     client::{Client, Notice},
     protocol::{
-        ClientMessage, Hello, PreflightReply, ProtocolError, RequestId, ServerMessage, WireMessage,
-        read_json_line, write_json_line,
+        ClientMessage, ErrorCode, ErrorMessage, Hello, PreflightReply, ProtocolError, RequestId,
+        ServerMessage, WireMessage, read_json_line, write_json_line,
     },
 };
 use anyhow::{Context, Result, anyhow};
@@ -132,7 +132,11 @@ fn forward_notice(
         Notice::Disconnected(reason) => {
             pending.clear();
             eprintln!("coordination broker disconnected: {reason}");
-            None
+            Some(ServerMessage::Error(ErrorMessage {
+                code: ErrorCode::BrokerUnavailable,
+                message: format!("coordination broker disconnected: {reason}"),
+                request_id: None,
+            }))
         }
     };
 
