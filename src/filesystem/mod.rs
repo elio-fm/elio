@@ -7,6 +7,14 @@ mod recycle_bin;
 mod sort;
 mod trash_metadata;
 mod trash_restoration;
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct TrashCommit {
+    pub(crate) source: PathBuf,
+    pub(crate) destination: Option<PathBuf>,
+    pub(crate) subtree: bool,
+}
 
 pub(crate) use directory_scanning::{
     DirectoryFingerprint, DirectorySnapshot, entry_from_path, load_directory_snapshot,

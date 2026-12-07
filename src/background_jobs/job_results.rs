@@ -240,14 +240,21 @@ pub(crate) struct PasteBuild {
     pub(crate) uncertain_roots: Vec<PathBuf>,
 }
 
+pub(crate) use crate::filesystem::TrashCommit;
+
 #[derive(Debug)]
 pub(crate) struct TrashBuild {
     pub(crate) token: u64,
     pub(crate) completed: usize,
     /// `true` on the final result; `false` on intermediate progress updates.
     pub(crate) done: bool,
+    pub(crate) stopped_early: bool,
     /// Populated only when `done = true`.
     pub(crate) status: Option<String>,
+    /// Verified removals. `completed` remains only for progress display.
+    pub(crate) committed: Vec<TrashCommit>,
+    /// Roots which may have changed but whose exact result could not be proven.
+    pub(crate) uncertain_roots: Vec<PathBuf>,
 }
 
 #[derive(Debug)]

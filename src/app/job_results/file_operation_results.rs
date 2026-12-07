@@ -142,14 +142,14 @@ impl App {
     }
 
     pub(super) fn apply_trash_job_result(&mut self, build: TrashBuild) -> bool {
+        if let Err(error) = self.coordinated_trash_result(&build) {
+            self.status = format!("Could not publish delete outcome: {error}");
+        }
         if !self.file_operations.trash_job_is_current(build.token) {
             return false;
         }
         if build.done {
-            // Only reposition the cursor when every target was actually removed. Cancelled or
-            // partially-failed operations leave some entries intact, so using the pre-computed
-            // survivor path would move the cursor away from entries that are still present.
-            let completion = self.file_operations.finish_trash_job(build.completed);
+            let completion = self.file_operations.finish_trash_job(&build.committed);
             let source_cwd = completion
                 .source_cwd
                 .unwrap_or_else(|| self.file_browser.cwd.clone());

@@ -1,6 +1,6 @@
 use super::App;
 use crate::{
-    background_jobs::job_results::PasteBuild,
+    background_jobs::job_results::{PasteBuild, TrashBuild},
     coordination::{
         client::{Client, Notice},
         path::NativePath,
@@ -11,7 +11,7 @@ use crate::{
         },
     },
     file_browser::{DirectoryHistoryMode, DirectoryLoadCompletion, PendingDirectoryLoad},
-    file_operations::{ClipOp, PasteRequest, RenameOp, RenamePlan},
+    file_operations::{ClipOp, PasteRequest, RenameOp, RenamePlan, TrashOverlay},
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -24,13 +24,15 @@ const UNPROTECTED_WARNING: &str = "Coordination unavailable; other applications 
 struct OperationRef {
     operation_id: OperationId,
     request_id: RequestId,
+    operation: OperationKind,
     target_count: usize,
 }
 
-enum PendingMutation {
+pub(crate) enum PendingMutation {
     Rename { plan: RenamePlan, duplicate: bool },
     BulkRename { plan: Vec<RenameOp>, editor: bool },
     Paste(PasteRequest),
+    Trash(TrashOverlay),
 }
 
 struct Pending {
@@ -47,6 +49,7 @@ pub(crate) struct CoordinationState {
     next_id: u64,
     sequence: u64,
     pending: Option<Pending>,
+    trash_jobs: HashMap<u64, OperationRef>,
     pending_reconciliation: VecDeque<(OperationId, Vec<NativePath>)>,
     paste_jobs: HashMap<u64, OperationRef>,
     pending_terminals: VecDeque<TerminalOutcome>,
@@ -73,6 +76,7 @@ impl App {
             next_id: 0,
             sequence: 0,
             pending: None,
+            trash_jobs: HashMap::new(),
             pending_reconciliation: VecDeque::new(),
             paste_jobs: HashMap::new(),
             pending_terminals: VecDeque::new(),
@@ -90,11 +94,11 @@ impl App {
         plan: RenamePlan,
         duplicate: bool,
     ) -> anyhow::Result<()> {
-        let targets = vec![ProposalTarget {
-            source: NativePath::new(plan.source.clone())?,
-            proposed_destination: Some(NativePath::new(plan.destination.clone())?),
-            subtree: plan.affects_subtree,
-        }];
+        let targets = vec![(
+            plan.source.clone(),
+            Some(plan.destination.clone()),
+            plan.affects_subtree,
+        )];
         self.begin_coordinated(
             OperationKind::Rename,
             targets,
@@ -113,13 +117,13 @@ impl App {
         let targets = plan
             .iter()
             .map(|op| {
-                Ok(ProposalTarget {
-                    source: NativePath::new(op.old_path.clone())?,
-                    proposed_destination: Some(NativePath::new(op.new_path.clone())?),
-                    subtree: op.affects_subtree,
-                })
+                (
+                    op.old_path.clone(),
+                    Some(op.new_path.clone()),
+                    op.affects_subtree,
+                )
             })
-            .collect::<anyhow::Result<Vec<_>>>()?;
+            .collect();
         self.begin_coordinated(
             OperationKind::Rename,
             targets,
@@ -155,19 +159,7 @@ impl App {
                     return Ok(());
                 }
             };
-            let (Ok(source_path), Ok(destination_path)) = (
-                NativePath::new(source.clone()),
-                NativePath::new(destination.clone()),
-            ) else {
-                self.file_operations.abort_paste_preflight(&request);
-                self.status = "Move cancelled: coordination requires absolute native paths".into();
-                return Ok(());
-            };
-            targets.push(ProposalTarget {
-                source: source_path,
-                proposed_destination: Some(destination_path),
-                subtree,
-            });
+            targets.push((source.clone(), Some(destination.clone()), subtree));
         }
         if targets.is_empty() {
             return self.execute_coordinated(PendingMutation::Paste(request), None);
@@ -179,33 +171,62 @@ impl App {
         )
     }
 
-    fn begin_coordinated(
+    pub(crate) fn begin_coordinated(
         &mut self,
         operation: OperationKind,
-        targets: Vec<ProposalTarget>,
+        targets: Vec<(PathBuf, Option<PathBuf>, bool)>,
         mutation: PendingMutation,
     ) -> anyhow::Result<()> {
-        let Some(state) = self.coordination.as_mut() else {
-            return self.execute_coordinated(mutation, None);
-        };
-        if state.pending.is_some() {
-            if let PendingMutation::Paste(request) = &mutation {
-                self.file_operations.abort_paste_preflight(request);
-            }
+        if self
+            .coordination
+            .as_ref()
+            .is_some_and(|state| state.pending.is_some())
+        {
+            self.restore_unstarted(mutation);
             self.status = "Waiting for another application's safety check".into();
             return Ok(());
         }
+        let Some(state) = self.coordination.as_ref() else {
+            return self.execute_coordinated(mutation, None);
+        };
         if !state.ready {
             self.execute_coordinated(mutation, None)?;
             self.status = UNPROTECTED_WARNING.into();
             return Ok(());
         }
+        let target_count = targets.len();
+        let mut planned = Vec::with_capacity(target_count);
+        for (source, destination, subtree) in targets {
+            let source = NativePath::new(source);
+            let destination = destination.map(NativePath::new).transpose();
+            match (source, destination) {
+                (Ok(source), Ok(proposed_destination)) => planned.push(ProposalTarget {
+                    source,
+                    proposed_destination,
+                    subtree,
+                }),
+                _ => {
+                    self.restore_unstarted(mutation);
+                    self.status =
+                        "Operation cancelled: coordination requires absolute native paths".into();
+                    return Ok(());
+                }
+            }
+        }
+        if planned.is_empty() {
+            return self.execute_coordinated(mutation, None);
+        }
+        let state = self
+            .coordination
+            .as_mut()
+            .expect("coordination state was checked");
         state.next_id += 1;
         let id = format!("{}-{}", state.origin_id.0, state.next_id);
         let reference = OperationRef {
             operation_id: OperationId::new(id.clone()),
             request_id: RequestId::new(id),
-            target_count: targets.len(),
+            operation,
+            target_count,
         };
         let timeout = crate::config::preflight_timeout();
         let proposal = Proposal {
@@ -214,13 +235,11 @@ impl App {
             request_id: reference.request_id.clone(),
             deadline_ms: timeout.as_millis() as u64,
             operation,
-            targets,
+            targets: planned,
         };
         if !state.client.send(WireMessage::Proposal(proposal)) {
             state.ready = false;
-            if let PendingMutation::Paste(request) = &mutation {
-                self.file_operations.abort_paste_preflight(request);
-            }
+            self.restore_unstarted(mutation);
             self.status =
                 "Operation cancelled: coordination connection is overloaded or lost".into();
             return Ok(());
@@ -267,7 +286,7 @@ impl App {
                                 if let Err(error) = self
                                     .execute_coordinated(pending.mutation, Some(&pending.reference))
                                 {
-                                    self.status = format!("Rename failed: {error}");
+                                    self.status = format!("Operation failed: {error}");
                                 }
                             }
                             verdict => self.abort_coordinated(pending, verdict),
@@ -408,11 +427,13 @@ impl App {
             TerminalStatus::Aborted,
             Some(reason.clone()),
         );
-        self.status = if matches!(pending.mutation, PendingMutation::Paste(_)) {
-            format!("Move cancelled: {visible}")
-        } else {
-            format!("Rename cancelled: {reason}")
+        let (cancelled, status_reason) = match pending.reference.operation {
+            OperationKind::Move => ("Move", &visible),
+            OperationKind::Trash => ("Trash", &visible),
+            OperationKind::PermanentDelete => ("Delete", &visible),
+            _ => ("Rename", &reason),
         };
+        self.status = format!("{cancelled} cancelled: {status_reason}");
         match pending.mutation {
             PendingMutation::Rename { .. } => {
                 if let Some(overlay) = self.file_operations.rename_overlay_mut() {
@@ -433,6 +454,17 @@ impl App {
                 }
             }
             PendingMutation::Paste(request) => self.file_operations.abort_paste_preflight(&request),
+            PendingMutation::Trash(overlay) => {
+                self.file_operations.restore_trash_overlay(overlay);
+            }
+        }
+    }
+
+    fn restore_unstarted(&mut self, mutation: PendingMutation) {
+        match mutation {
+            PendingMutation::Paste(request) => self.file_operations.abort_paste_preflight(&request),
+            PendingMutation::Trash(overlay) => self.file_operations.restore_trash_overlay(overlay),
+            PendingMutation::Rename { .. } | PendingMutation::BulkRename { .. } => {}
         }
     }
 
@@ -470,7 +502,80 @@ impl App {
                 }
                 Ok(())
             }
+            PendingMutation::Trash(overlay) => self.apply_coordinated_trash(overlay, reference),
         }
+    }
+
+    fn apply_coordinated_trash(
+        &mut self,
+        overlay: TrashOverlay,
+        reference: Option<&OperationRef>,
+    ) -> anyhow::Result<()> {
+        let target_paths = overlay
+            .targets
+            .iter()
+            .map(|target| target.path.clone())
+            .collect::<Vec<_>>();
+        let source_cwd = match self.queue_directory_escape_for_paths(&target_paths) {
+            Ok(path) => path,
+            Err(error) => {
+                self.file_operations.restore_trash_overlay(overlay);
+                if let Some(reference) = reference {
+                    self.terminal(reference, TerminalStatus::Failed, Some(error.to_string()));
+                }
+                return Err(error);
+            }
+        };
+        let selected = self.file_browser.selected;
+        let next_selection = self
+            .file_browser
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !target_paths.contains(&entry.path))
+            .find(|(index, _)| *index >= selected)
+            .or_else(|| {
+                self.file_browser
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .rfind(|(_, entry)| !target_paths.contains(&entry.path))
+            })
+            .map(|(_, entry)| entry.path.clone());
+        #[cfg(unix)]
+        if !overlay.permanent && crate::file_operations::likely_cross_device_trash(&overlay.targets)
+        {
+            self.status = "Copying to trash…".into();
+        }
+        let saved_overlay = overlay.clone();
+        let request = self.file_operations.start_trash(
+            overlay,
+            source_cwd,
+            next_selection,
+            self.duplicate_finder.session.is_some(),
+        );
+        if self.job_scheduler.submit_trash(request.clone()) {
+            self.file_browser.selected_paths.clear();
+            if let Some(reference) = reference {
+                self.coordination
+                    .as_mut()
+                    .expect("coordinated trash has coordination state")
+                    .trash_jobs
+                    .insert(request.token, reference.clone());
+            }
+        } else {
+            self.file_operations.finish_trash_job(&[]);
+            self.file_operations.restore_trash_overlay(saved_overlay);
+            if let Some(reference) = reference {
+                self.terminal(
+                    reference,
+                    TerminalStatus::Failed,
+                    Some("trash worker unavailable".into()),
+                );
+            }
+            self.status = "Trash worker unavailable".into();
+        }
+        Ok(())
     }
 
     fn apply_coordinated_rename(
@@ -609,6 +714,53 @@ impl App {
                 Ok(())
             }
         }
+    }
+
+    pub(crate) fn coordinated_trash_result(&mut self, build: &TrashBuild) -> anyhow::Result<()> {
+        if !build.done {
+            return Ok(());
+        }
+        let reference = self
+            .coordination
+            .as_mut()
+            .and_then(|state| state.trash_jobs.remove(&build.token));
+        let Some(reference) = reference else {
+            return Ok(());
+        };
+        for committed in &build.committed {
+            let source = NativePath::new(committed.source.clone())?;
+            let item = if reference.operation == OperationKind::PermanentDelete {
+                VerifiedItem::PermanentDelete {
+                    source,
+                    subtree: committed.subtree,
+                }
+            } else {
+                VerifiedItem::Trash {
+                    source,
+                    actual_destination: committed
+                        .destination
+                        .clone()
+                        .map(NativePath::new)
+                        .transpose()?,
+                    subtree: committed.subtree,
+                }
+            };
+            self.verified(&reference, item);
+        }
+        if !build.uncertain_roots.is_empty() {
+            self.uncertain(&reference, &build.uncertain_roots)?;
+        }
+        let status = completion_status(
+            build.committed.len(),
+            reference.target_count,
+            !build.uncertain_roots.is_empty(),
+            build.stopped_early,
+        );
+        let reason = (status != TerminalStatus::Committed)
+            .then(|| build.status.clone())
+            .flatten();
+        self.terminal(&reference, status, reason);
+        Ok(())
     }
 
     fn uncertain(&mut self, reference: &OperationRef, roots: &[PathBuf]) -> anyhow::Result<()> {
@@ -904,9 +1056,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn partial_and_uncertain_move_results_do_not_claim_full_commit() {
+    fn completion_distinguishes_abort_partial_and_uncertain() {
+        assert_eq!(
+            completion_status(0, 2, false, true),
+            TerminalStatus::Aborted
+        );
         assert_eq!(
             completion_status(1, 2, false, false),
+            TerminalStatus::Partial
+        );
+        assert_eq!(
+            completion_status(1, 2, false, true),
             TerminalStatus::Partial
         );
         assert_eq!(
@@ -914,8 +1074,8 @@ mod tests {
             TerminalStatus::Uncertain
         );
         assert_eq!(
-            completion_status(0, 2, false, true),
-            TerminalStatus::Aborted
+            completion_status(0, 2, true, true),
+            TerminalStatus::Uncertain
         );
     }
 }

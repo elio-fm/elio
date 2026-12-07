@@ -1,6 +1,8 @@
 #[cfg(unix)]
 use super::{InvokingUser, prepare};
 #[cfg(unix)]
+use crate::filesystem::TrashCommit;
+#[cfg(unix)]
 use std::{
     ffi::OsString,
     io::{self, Read, Write},
@@ -32,6 +34,8 @@ pub(crate) struct Response {
     pub(crate) completed: usize,
     pub(crate) error: Option<String>,
     pub(crate) warning: Option<String>,
+    pub(crate) committed: Vec<TrashCommit>,
+    pub(crate) uncertain_roots: Vec<PathBuf>,
 }
 
 #[cfg(unix)]
@@ -202,13 +206,39 @@ pub(crate) fn read_request(mut reader: impl Read) -> io::Result<Request> {
 }
 
 #[cfg(unix)]
-pub(crate) fn write_response(mut writer: impl Write, response: &Response) -> io::Result<()> {
+fn validate_response(response: &Response) -> io::Result<()> {
     if response.error.is_some() && response.warning.is_some() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "response cannot contain both an error and a warning",
         ));
     }
+    let path_count = response
+        .committed
+        .len()
+        .checked_add(response.uncertain_roots.len())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "too many response paths"))?;
+    if path_count > MAX_ITEMS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "too many response paths",
+        ));
+    }
+    for commit in &response.committed {
+        validate_path(&commit.source)?;
+        if let Some(destination) = &commit.destination {
+            validate_path(destination)?;
+        }
+    }
+    for path in &response.uncertain_roots {
+        validate_path(path)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+pub(crate) fn write_response(mut writer: impl Write, response: &Response) -> io::Result<()> {
+    validate_response(response)?;
     writer.write_all(&(response.completed as u64).to_le_bytes())?;
     match (&response.error, &response.warning) {
         (Some(_), Some(_)) => unreachable!("response fields were validated"),
@@ -223,6 +253,21 @@ pub(crate) fn write_response(mut writer: impl Write, response: &Response) -> io:
             write_bytes(&mut writer, &bytes[..bytes.len().min(MAX_ERROR_BYTES)])?;
         }
         (None, None) => writer.write_all(&[0])?,
+    }
+    write_u32(&mut writer, response.committed.len())?;
+    for commit in &response.committed {
+        write_path(&mut writer, &commit.source)?;
+        writer.write_all(&[u8::from(commit.subtree)])?;
+        if let Some(destination) = &commit.destination {
+            writer.write_all(&[1])?;
+            write_path(&mut writer, destination)?;
+        } else {
+            writer.write_all(&[0])?;
+        }
+    }
+    write_u32(&mut writer, response.uncertain_roots.len())?;
+    for path in &response.uncertain_roots {
+        write_path(&mut writer, path)?;
     }
     Ok(())
 }
@@ -250,11 +295,58 @@ pub(crate) fn read_response(mut reader: impl Read) -> io::Result<Response> {
             ));
         }
     };
+    let commit_count = read_u32(&mut reader)?;
+    if commit_count > MAX_ITEMS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "too many response paths",
+        ));
+    }
+    let mut committed = Vec::with_capacity(commit_count);
+    for _ in 0..commit_count {
+        let source = read_path(&mut reader)?;
+        let subtree = read_flag(&mut reader)?;
+        let destination = read_flag(&mut reader)?
+            .then(|| read_path(&mut reader))
+            .transpose()?;
+        committed.push(TrashCommit {
+            source,
+            destination,
+            subtree,
+        });
+    }
+    let uncertain_count = read_u32(&mut reader)?;
+    if commit_count
+        .checked_add(uncertain_count)
+        .is_none_or(|count| count > MAX_ITEMS)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "too many response paths",
+        ));
+    }
+    let mut uncertain_roots = Vec::with_capacity(uncertain_count);
+    for _ in 0..uncertain_count {
+        uncertain_roots.push(read_path(&mut reader)?);
+    }
     Ok(Response {
         completed: u64::from_le_bytes(completed) as usize,
         error,
         warning,
+        committed,
+        uncertain_roots,
     })
+}
+
+#[cfg(unix)]
+fn read_flag(mut reader: impl Read) -> io::Result<bool> {
+    let mut flag = [0];
+    reader.read_exact(&mut flag)?;
+    match flag[0] {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(io::Error::new(io::ErrorKind::InvalidData, "invalid flag")),
+    }
 }
 
 #[cfg(unix)]
@@ -363,11 +455,15 @@ pub fn run(trash_handler: impl FnOnce(&[PathBuf]) -> Response) -> anyhow::Result
                     completed: names.len(),
                     error: None,
                     warning: None,
+                    committed: Vec::new(),
+                    uncertain_roots: Vec::new(),
                 },
                 Err(error) => Response {
                     completed: 0,
                     error: Some(error.to_string()),
                     warning: None,
+                    committed: Vec::new(),
+                    uncertain_roots: Vec::new(),
                 },
             }
         }
@@ -391,11 +487,15 @@ fn restore_response(path: &std::path::Path) -> Response {
             completed: 1,
             error: None,
             warning: None,
+            committed: Vec::new(),
+            uncertain_roots: Vec::new(),
         },
         Err(error) => Response {
             completed: 0,
             error: Some(error.to_string()),
             warning: None,
+            committed: Vec::new(),
+            uncertain_roots: Vec::new(),
         },
     }
 }
@@ -407,16 +507,22 @@ fn checked_restore_response(result: anyhow::Result<Option<anyhow::Error>>) -> Re
             completed: 1,
             error: None,
             warning: None,
+            committed: Vec::new(),
+            uncertain_roots: Vec::new(),
         },
         Ok(Some(error)) => Response {
             completed: 1,
             error: None,
             warning: Some(format!("could not update Trash restore metadata: {error}")),
+            committed: Vec::new(),
+            uncertain_roots: Vec::new(),
         },
         Err(error) => Response {
             completed: 0,
             error: Some(error.to_string()),
             warning: None,
+            committed: Vec::new(),
+            uncertain_roots: Vec::new(),
         },
     }
 }
