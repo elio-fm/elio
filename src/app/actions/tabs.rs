@@ -217,7 +217,6 @@ impl App {
         {
             load.reselect_path = Some(path);
         }
-        self.status.clear();
         Ok(())
     }
 
@@ -246,8 +245,9 @@ impl App {
         debug_assert_eq!(self.tabs.len(), self.paged_preview_tabs.len());
         if active_changed {
             self.activate_current_tab()?;
+        } else {
+            self.status.clear();
         }
-        self.status.clear();
         Ok(())
     }
 
@@ -269,7 +269,6 @@ impl App {
         self.invalidate_active_tab_work();
         if self.tabs.activate(&mut self.file_browser, index) {
             self.activate_current_tab()?;
-            self.status.clear();
         }
         Ok(())
     }
@@ -296,7 +295,6 @@ impl App {
         self.invalidate_active_tab_work();
         if self.tabs.cycle(&mut self.file_browser, delta) {
             self.activate_current_tab()?;
-            self.status.clear();
         }
         Ok(())
     }
@@ -323,6 +321,14 @@ impl App {
         self.reset_directory_watch();
         self.queue_directory_reload(false)?;
         self.refresh_preview();
+        if self.tabs.take_active_coordination_warning() {
+            self.status = format!(
+                "Directory removed; moved to {}",
+                self.file_browser.cwd.display()
+            );
+        } else {
+            self.status.clear();
+        }
         Ok(())
     }
 
@@ -491,6 +497,32 @@ mod tests {
 
         app.close_tab(1).expect("second tab should close");
         assert_pdf_page(&app, 2);
+
+        app.file_browser.directory_runtime.watch = None;
+        drop(app);
+        fs::remove_dir_all(root).expect("temporary root should be removed");
+    }
+
+    #[test]
+    fn activating_a_relocated_parked_tab_warns_about_the_removed_directory() {
+        let root = temp_root();
+        let removed = root.join("removed");
+        fs::create_dir_all(&removed).expect("parked directory should be created");
+        let mut app = App::new_at(root.clone()).expect("app should load temporary root");
+        app.new_tab().expect("second tab should open");
+        app.file_browser.cwd = removed.clone();
+        app.activate_tab(0).expect("first tab should activate");
+        fs::remove_dir_all(&removed).expect("parked directory should be deleted");
+
+        app.tabs.apply_coordination_change(&removed, None, true);
+        app.activate_tab(1)
+            .expect("relocated parked tab should activate");
+
+        assert_eq!(app.file_browser.cwd, root);
+        assert_eq!(
+            app.status,
+            format!("Directory removed; moved to {}", root.display())
+        );
 
         app.file_browser.directory_runtime.watch = None;
         drop(app);

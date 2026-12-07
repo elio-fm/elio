@@ -58,7 +58,7 @@ fn cut_paste_move_relocates_a_parked_subtree_tab_and_publishes_one_directory_eve
     let parked = source.join("parked-subdirectory");
     let parked_file = parked.join("parked-file.txt");
     let source_marker = source.join("source-level-marker.txt");
-    let destination_directory = workspace.join("z-destination");
+    let destination_directory = workspace.join("z-destination-xxxxxxxx-moved-parent");
     let actual_destination = destination_directory.join("a-moved-directory");
     let destination_marker = destination_directory.join("destination-marker.txt");
     fs::create_dir_all(&parked).unwrap();
@@ -159,6 +159,13 @@ fn cut_paste_move_relocates_a_parked_subtree_tab_and_publishes_one_directory_eve
     );
     let parked_tab_mark = second.mark();
     second.send(b"1");
+    assert_visible_within(
+        &second,
+        parked_tab_mark,
+        "moved-parent",
+        started,
+        "relocated tab did not render its destination parent within one second",
+    );
     assert_visible_within(
         &second,
         parked_tab_mark,
@@ -413,22 +420,21 @@ fn os_trash_commits_and_updates_a_peer_watching_the_parent() {
     first.send(b"d\r");
     let proposal = observer.wait_for("proposal");
     assert_eq!(proposal["operation"], "trash");
+    let deadline = Instant::now() + CONVERGENCE_TIMEOUT;
     approve(&mut observer, &proposal);
+    while second.screen_contains("a-trashable-directory") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        Instant::now() < deadline && !second.screen_contains("a-trashable-directory"),
+        "peer still lists the committed trash source after one second"
+    );
     let (events, terminal) = finish_operation(&observer, &proposal["operation_id"]);
     assert_committed_operation(&proposal, &events, &terminal);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["item"]["source"], native_path(&source));
     assert_eq!(events[0]["item"]["subtree"], true);
     assert!(!source.exists());
-
-    let deadline = Instant::now() + CONVERGENCE_TIMEOUT;
-    while second.screen_contains("a-trashable-directory") && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    assert!(
-        !second.screen_contains("a-trashable-directory"),
-        "peer still lists the committed trash source"
-    );
 }
 
 #[test]

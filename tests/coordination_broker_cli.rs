@@ -31,6 +31,13 @@ fn broker_death_re_elects_and_requires_a_fresh_rescan() {
 
     host.kill();
 
+    for client in [&preflight, &events] {
+        let unavailable = client.wait_for("error");
+        assert_eq!(unavailable["version"], 1);
+        assert_eq!(unavailable["code"], "broker_unavailable");
+        assert!(unavailable["request_id"].is_null());
+    }
+
     let reconnected_preflight = preflight.ready();
     let reconnected_events = events.ready();
     assert_eq!(reconnected_preflight["reconciliation_required"], true);

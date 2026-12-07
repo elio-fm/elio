@@ -319,14 +319,34 @@ fn run_permanent_delete(
                 continue;
             }
         };
+        let committed_before = committed.len();
         let removed_from_original_location = if subtree {
             match staging
                 .as_ref()
                 .and_then(|staging| rename_into_staging(&target.path, staging))
             {
                 Some(staged_path) => {
+                    let verified = match fs::symlink_metadata(&target.path) {
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                        Ok(_) => {
+                            errors.push(format!(
+                                "Could not verify deletion of \"{}\": the original path is still present",
+                                target.name
+                            ));
+                            uncertain_roots.push(target.path.clone());
+                            false
+                        }
+                        Err(error) => {
+                            errors.push(format!(
+                                "Could not verify deletion of \"{}\": {error}",
+                                target.name
+                            ));
+                            uncertain_roots.push(target.path.clone());
+                            false
+                        }
+                    };
                     staged.push((target.name.clone(), staged_path));
-                    true
+                    verified
                 }
                 None => match fs::remove_dir_all(&target.path) {
                     Ok(()) => true,
@@ -335,7 +355,6 @@ fn run_permanent_delete(
                         subtree,
                         error,
                         &mut errors,
-                        &mut warnings,
                         &mut uncertain_roots,
                     ),
                 },
@@ -348,7 +367,6 @@ fn run_permanent_delete(
                     subtree,
                     error,
                     &mut errors,
-                    &mut warnings,
                     &mut uncertain_roots,
                 ),
             }
@@ -381,6 +399,7 @@ fn run_permanent_delete(
             result_tx,
             request.token,
             committed.len(),
+            committed.get(committed_before),
             &mut last_progress_at,
         ) {
             break;
@@ -412,16 +431,16 @@ fn finish_failed_permanent_delete(
     subtree: bool,
     delete_error: std::io::Error,
     errors: &mut Vec<String>,
-    warnings: &mut Vec<String>,
     uncertain_roots: &mut Vec<PathBuf>,
 ) -> bool {
     match fs::symlink_metadata(&target.path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            warnings.push(format!(
-                "Deleted \"{}\", but deletion reported an error: {delete_error}",
+            errors.push(format!(
+                "Could not verify deletion of \"{}\": deletion reported {delete_error}, but the path disappeared",
                 target.name
             ));
-            true
+            uncertain_roots.push(target.path.clone());
+            false
         }
         Ok(_) => {
             errors.push(format!(
@@ -1229,17 +1248,19 @@ fn gio_trash_arg_len(path: &Path) -> usize {
     path.as_os_str().as_bytes().len() + 1
 }
 
-/// Send a throttled intermediate progress result for the permanent-delete
-/// worker.  Returns `false` if the receiver has been dropped (loop should
-/// break).
+/// Send an intermediate permanent-delete result. Plain progress is throttled,
+/// but each verified commit is sent immediately so staged cleanup cannot delay
+/// its semantic event. Returns `false` if the receiver has been dropped.
 fn send_trash_progress(
     result_tx: &mpsc::Sender<JobResult>,
     token: u64,
     completed: usize,
+    committed: Option<&TrashCommit>,
     last_progress_at: &mut Option<Instant>,
 ) -> bool {
     let now = Instant::now();
-    let due = last_progress_at.is_none_or(|t| now.duration_since(t) >= PROGRESS_SEND_INTERVAL);
+    let due = committed.is_some()
+        || last_progress_at.is_none_or(|t| now.duration_since(t) >= PROGRESS_SEND_INTERVAL);
     if due {
         *last_progress_at = Some(now);
         return result_tx
@@ -1249,7 +1270,7 @@ fn send_trash_progress(
                 done: false,
                 stopped_early: false,
                 status: None,
-                committed: Vec::new(),
+                committed: committed.into_iter().cloned().collect(),
                 uncertain_roots: Vec::new(),
             }))
             .is_ok();

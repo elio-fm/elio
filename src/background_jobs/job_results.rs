@@ -251,7 +251,8 @@ pub(crate) struct TrashBuild {
     pub(crate) stopped_early: bool,
     /// Populated only when `done = true`.
     pub(crate) status: Option<String>,
-    /// Verified removals. `completed` remains only for progress display.
+    /// Verified removals. Intermediate results carry newly committed removals;
+    /// the final result carries the complete list. `completed` is progress only.
     pub(crate) committed: Vec<TrashCommit>,
     /// Roots which may have changed but whose exact result could not be proven.
     pub(crate) uncertain_roots: Vec<PathBuf>,

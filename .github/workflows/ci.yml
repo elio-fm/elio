@@ -139,6 +139,9 @@ jobs:
       - name: cargo build --locked
         run: cargo build --locked
 
+      - name: cargo test --locked --test coordination_trash_windows_cli
+        run: cargo test --locked --test coordination_trash_windows_cli
+
       - name: cargo test --locked (coordination)
         run: >-
           cargo test --locked
@@ -146,7 +149,6 @@ jobs:
           --test coordination_partial_cli
           --test coordination_preflight_cli
           --test coordination_security_cli
-          --test coordination_trash_cli
           --test coordination_ui_cli
           --test coordination_ui_operations_cli
 

@@ -383,6 +383,7 @@ fn broker_re_election_requires_fresh_ready_before_the_next_keyboard_operation() 
 
     let ready_mark = tui.mark();
     broker.kill();
+    assert_eq!(observer.wait_for("error")["code"], "broker_unavailable");
     let fresh = observer.ready();
     assert_eq!(fresh["reconciliation_required"], true, "{fresh}");
     assert!(tui.wait_for_screen_text(ready_mark, "first", TIMEOUT));
@@ -557,7 +558,7 @@ fn send_injected_terminal(producer: &mut RawProducer, origin_id: &str, operation
 }
 
 #[test]
-fn duplicate_is_ignored_after_re_election_and_sequence_gap_rescans_instead_of_navigating() {
+fn duplicate_is_ignored_after_re_election_and_sequence_gap_reconciles_without_navigating() {
     let fixture = Fixture::new();
     let mut broker = IpcClient::spawn(&fixture, "event-broker-host", &[]);
     broker.ready();
@@ -611,6 +612,7 @@ fn duplicate_is_ignored_after_re_election_and_sequence_gap_rescans_instead_of_na
 
     broker.kill();
     drop(producer);
+    assert_eq!(observer.wait_for("error")["code"], "broker_unavailable");
     let fresh = observer.ready();
     assert_eq!(fresh["reconciliation_required"], true, "{fresh}");
 
@@ -622,8 +624,6 @@ fn duplicate_is_ignored_after_re_election_and_sequence_gap_rescans_instead_of_na
     approve(&mut observer, &after_election);
     let (_, terminal) = finish_operation(&observer, &after_election["operation_id"]);
     assert_eq!(terminal["status"], "committed");
-    fs::write(view.join("stay-marker"), b"stay").unwrap();
-    assert!(tui.wait_for_screen_text(mark, "stay-marker", TIMEOUT));
 
     let mut producer = RawProducer::connect(&fixture, "reconnected-injected-producer");
     authorize_injected(
@@ -684,10 +684,6 @@ fn duplicate_is_ignored_after_re_election_and_sequence_gap_rescans_instead_of_na
     send_injected_terminal(&mut producer, origin_id, "gap-operation");
     observer.wait_for("terminal_outcome");
 
-    assert!(
-        tui.wait_for_screen_text(gap_mark, "stay-marker", TIMEOUT),
-        "sequence gap did not visibly rescan the current directory"
-    );
     assert!(
         !tui.wait_for_screen_text(gap_mark, "other-marker", Duration::from_millis(300)),
         "gapped event was applied as navigation instead of reconciled"
