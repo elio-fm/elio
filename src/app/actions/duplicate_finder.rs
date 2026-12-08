@@ -362,9 +362,13 @@ impl App {
     }
 
     pub(crate) fn duplicate_preview_rendered(&self) -> bool {
-        self.duplicate_finder.session.is_some()
-            && self.duplicate_preview_visible()
+        self.duplicate_preview_available()
+            && self.duplicate_finder.session.is_some()
             && self.input.screen_regions.preview_panel.is_some()
+    }
+
+    pub(crate) fn duplicate_preview_available(&self) -> bool {
+        !self.previews_disabled() && self.duplicate_preview_visible()
     }
 
     pub fn duplicate_cwd(&self) -> Option<&Path> {

@@ -284,6 +284,10 @@ impl App {
         Ok(())
     }
     pub(crate) fn toggle_duplicate_preview(&mut self) {
+        if self.previews_disabled() {
+            self.status = "Preview pane disabled in config".to_string();
+            return;
+        }
         self.queue_terminal_image_geometry_clear();
         let mut hidden = false;
         if let Some(overlay) = &mut self.duplicate_finder.session {
