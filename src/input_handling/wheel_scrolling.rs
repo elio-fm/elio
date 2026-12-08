@@ -450,6 +450,9 @@ impl App {
     /// Fire an incremental extension job when the user has scrolled close
     /// enough to the bottom of the currently-rendered partial preview.
     fn maybe_request_code_preview_extension(&mut self) {
+        if self.previews_disabled() {
+            return;
+        }
         if !self.preview.state.content.is_incrementally_partial() {
             return;
         }

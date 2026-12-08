@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed text clipboard copying over SSH when terminal identification variables are unavailable. ([#392])
 - Fixed a Kitty warning caused by enabling `modifyOtherKeys` alongside keyboard enhancement. ([#404])
 - Fixed HEIC image previews displaying with incorrect orientation. ([#403])
+- Fixed `layout.panes.preview = 0` still generating previews in the background. ([#420])
 
 ## [1.15.0] - 2026-11-02
 
@@ -452,6 +453,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.1.0]: https://github.com/elio-fm/elio/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/elio-fm/elio/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/elio-fm/elio/releases/tag/v1.0.0
+[#420]: https://github.com/elio-fm/elio/discussions/420
 [#410]: https://github.com/elio-fm/elio/issues/410
 [#404]: https://github.com/elio-fm/elio/issues/404
 [#403]: https://github.com/elio-fm/elio/issues/403

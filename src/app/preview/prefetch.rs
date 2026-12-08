@@ -13,7 +13,8 @@ const VISIBLE_MIXED_HEAVY_PREVIEW_PREFETCH_LIMIT: usize = 3;
 
 impl App {
     pub(crate) fn prefetch_visible_heavy_preview_entries(&mut self) {
-        if !self.uses_sixel_image_protocol()
+        if self.previews_disabled()
+            || !self.uses_sixel_image_protocol()
             || self.preview.state.deferred_refresh_at.is_some()
             || self.browser_wheel_burst_active()
         {
@@ -27,6 +28,10 @@ impl App {
     }
 
     pub(crate) fn process_preview_prefetch_timers(&mut self) -> bool {
+        if self.previews_disabled() {
+            self.preview.state.prefetch_ready_at = None;
+            return false;
+        }
         let Some(deadline) = self.preview.state.prefetch_ready_at else {
             return false;
         };
@@ -54,6 +59,10 @@ impl App {
     }
 
     pub(crate) fn schedule_preview_prefetch(&mut self) {
+        if self.previews_disabled() {
+            self.preview.state.prefetch_ready_at = None;
+            return;
+        }
         self.preview.state.prefetch_ready_at = self
             .selected_entry()
             .map(|_| Instant::now() + PREVIEW_PREFETCH_IDLE_DELAY);

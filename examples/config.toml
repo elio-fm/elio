@@ -112,7 +112,8 @@
 # Optional pane weights for the browser body. Values are relative: in
 # side-by-side layouts they control horizontal width, and when Preview stacks
 # below Files they control the Files / Preview vertical split.
-# Set a pane to 0 to hide it.
+# Set Places to 0 to hide it. Set Preview to 0 to disable previews entirely,
+# including background preview work and external preview helpers.
 #
 # If this table is omitted, elio keeps the built-in responsive layout:
 # - horizontal layout: Places prefers 20 cols, Files / Preview use a 54 / 46

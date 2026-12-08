@@ -4,6 +4,10 @@ use ratatui::text::Line;
 use std::sync::Arc;
 
 impl App {
+    pub(crate) fn previews_disabled(&self) -> bool {
+        preview_pane_disabled_by_layout(config::layout())
+    }
+
     pub(crate) fn preview_visible(&self) -> bool {
         self.preview.visible
     }
@@ -13,7 +17,7 @@ impl App {
     }
 
     pub(crate) fn toggle_fullscreen_preview(&mut self) {
-        if preview_pane_disabled_by_layout(config::layout()) {
+        if self.previews_disabled() {
             self.preview.visible = false;
             self.preview.fullscreen = false;
             self.status = "Preview pane disabled in config".to_string();
@@ -59,7 +63,7 @@ impl App {
     }
 
     pub(crate) fn toggle_preview_pane(&mut self) {
-        if preview_pane_disabled_by_layout(config::layout()) {
+        if self.previews_disabled() {
             self.preview.visible = false;
             self.preview.fullscreen = false;
             self.status = "Preview pane disabled in config".to_string();

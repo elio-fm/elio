@@ -109,6 +109,10 @@ impl App {
     pub(crate) fn refresh_preview(&mut self) {
         self.preview.state.deferred_refresh_at = None;
         self.preview.state.prefetch_ready_at = None;
+        if self.previews_disabled() {
+            self.clear_preview_directory_stats();
+            return;
+        }
         // Reset incremental state on every selection refresh.
         self.preview.state.incremental_render_in_flight = false;
         self.preview.state.incremental_render_path = None;
@@ -306,6 +310,14 @@ impl App {
     }
 
     pub(crate) fn sync_current_preview_line_count(&mut self) {
+        if self.previews_disabled() {
+            self.preview.state.pending_line_counts.clear();
+            self.preview
+                .state
+                .content
+                .set_total_line_count_pending(false);
+            return;
+        }
         let needs_total_line_count = self.preview.state.content.needs_total_line_count();
         let Some(entry) = self.active_preview_entry() else {
             return;

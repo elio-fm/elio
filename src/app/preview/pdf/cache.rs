@@ -15,6 +15,9 @@ use std::{
 
 impl App {
     pub(super) fn ensure_pdf_render(&mut self, key: &PdfRenderKey) -> Option<PathBuf> {
+        if self.previews_disabled() {
+            return None;
+        }
         if let Some(path) = self.cached_pdf_render_path(key) {
             return Some(path);
         }
@@ -46,6 +49,9 @@ impl App {
         &mut self,
         request: &PdfOverlayRequest,
     ) -> Option<PdfPageDimensions> {
+        if self.previews_disabled() {
+            return None;
+        }
         let key = PdfPageKey::from_request(request);
         if let Some(dimensions) = self.preview.pdf.page_dimensions.get(&key).copied() {
             return Some(dimensions);

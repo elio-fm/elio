@@ -8,6 +8,11 @@ use std::collections::HashSet;
 
 impl App {
     pub(crate) fn refresh_static_image_preloads(&mut self) {
+        if self.previews_disabled() {
+            self.preview.image.pending_prepares.clear();
+            self.job_scheduler.retain_image_prepares(None, &[]);
+            return;
+        }
         let current_static = self.active_static_image_overlay_request();
         // When a deferred preview refresh is pending, preview_state.content still reflects the
         // previous selection.  Using its visual as "current" would cancel image-prepare jobs for
@@ -80,6 +85,9 @@ impl App {
     }
 
     pub(crate) fn refresh_static_image_preloads_if_needed(&mut self) {
+        if self.previews_disabled() {
+            return;
+        }
         let viewport = StaticImagePreloadViewport {
             selected: self.file_browser.selected,
             scroll_row: self.file_browser.scroll_row,
@@ -195,6 +203,9 @@ impl App {
         request: &StaticImageOverlayRequest,
         priority: jobs::ImageJobPriority,
     ) {
+        if self.previews_disabled() {
+            return;
+        }
         let key = StaticImageKey::from_request(request);
         if self.preview.image.failed_images.contains(&key)
             || self.preview.image.pending_prepares.contains(&key)

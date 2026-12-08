@@ -538,6 +538,9 @@ impl App {
         &mut self,
         allow_iterm_modal_repaint: bool,
     ) -> Result<Vec<u8>> {
+        if self.previews_disabled() {
+            return self.clear_preview_overlay();
+        }
         if self.browser_wheel_burst_active() || self.preview.state.deferred_refresh_at.is_some() {
             return Ok(Vec::new());
         }

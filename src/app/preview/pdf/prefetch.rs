@@ -8,6 +8,12 @@ use crate::background_jobs::job_requests as jobs;
 
 impl App {
     pub(super) fn refresh_pdf_prefetch_window(&mut self) {
+        if self.previews_disabled() {
+            self.preview.pdf.session = None;
+            self.preview.pdf.activation_ready_at = None;
+            self.clear_pending_pdf_work();
+            return;
+        }
         let Some(session) = self.preview.pdf.session.as_ref() else {
             self.clear_pending_pdf_work();
             return;
@@ -242,6 +248,9 @@ impl App {
     }
 
     fn submit_pdf_probe_key(&mut self, key: PdfPageKey, priority: jobs::PdfJobPriority) {
+        if self.previews_disabled() {
+            return;
+        }
         if self.preview.pdf.page_dimensions.contains_key(&key)
             || self.preview.pdf.pending_page_probes.contains(&key)
             || self.preview.pdf.failed_page_probes.contains(&key)
@@ -265,6 +274,9 @@ impl App {
     }
 
     fn submit_pdf_render_key(&mut self, key: PdfRenderKey, priority: jobs::PdfJobPriority) {
+        if self.previews_disabled() {
+            return;
+        }
         if self.cached_render_exists(&key)
             || self.preview.pdf.pending_renders.contains(&key)
             || self.preview.pdf.failed_renders.contains(&key)

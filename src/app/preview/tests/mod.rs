@@ -9,6 +9,7 @@ use ratatui::text::Line;
 use std::{
     fs,
     path::PathBuf,
+    process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -21,6 +22,102 @@ fn temp_path(label: &str) -> PathBuf {
         .expect("system time should be after unix epoch")
         .as_nanos();
     std::env::temp_dir().join(format!("elio-app-preview-{label}-{unique}"))
+}
+
+#[test]
+fn preview_weight_zero_disables_preview_work() {
+    const SETTING_ENV: &str = "ELIO_TEST_PREVIEW_WEIGHT_ZERO";
+    if std::env::var_os(SETTING_ENV).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                concat!(
+                    module_path!(),
+                    "::preview_weight_zero_disables_preview_work"
+                )
+                .trim_start_matches("elio::"),
+            ])
+            .env(SETTING_ENV, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "preview weight zero:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+
+    let root = temp_path("preview-weight-zero");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("untrusted.txt"), "untrusted content").unwrap();
+    fs::write(root.join("untrusted.pdf"), "%PDF-1.7").unwrap();
+    fs::write(root.join("untrusted.png"), "not an image").unwrap();
+    let config_path = root.join("config.toml");
+    fs::write(
+        &config_path,
+        "[layout.panes]\nplaces = 20\nfiles = 80\npreview = 0\n",
+    )
+    .unwrap();
+    crate::config::initialize(Some(&config_path)).unwrap();
+
+    let mut app = App::new_at(root.clone()).unwrap();
+    let before = app.scheduler_metrics();
+    assert_eq!(before.preview_jobs_submitted_high, 0);
+    assert_eq!(before.preview_jobs_submitted_low, 0);
+
+    app.refresh_preview();
+    app.schedule_preview_prefetch();
+    app.refresh_static_image_preloads();
+    let after = app.scheduler_metrics();
+    assert_eq!(after.preview_jobs_submitted_high, 0);
+    assert_eq!(after.preview_jobs_submitted_low, 0);
+
+    app.file_browser.selected = app
+        .file_browser
+        .entries
+        .iter()
+        .position(|entry| entry.name == "untrusted.pdf")
+        .unwrap();
+    app.set_terminal_image_protocol_for_tests(
+        ImageProtocol::KittyGraphics,
+        TerminalIdentity::Kitty,
+    );
+    app.preview.pdf.pdf_tools_available = true;
+    app.sync_pdf_preview_selection();
+    assert!(app.preview.pdf.session.is_none());
+    assert!(app.preview.pdf.pending_page_probes.is_empty());
+    assert!(app.preview.pdf.pending_renders.is_empty());
+
+    app.file_browser.selected = app
+        .file_browser
+        .entries
+        .iter()
+        .position(|entry| entry.name == "untrusted.png")
+        .unwrap();
+    app.preview.visible = true;
+    app.input.screen_regions.preview_content_area = Some(ratatui::layout::Rect {
+        x: 0,
+        y: 0,
+        width: 40,
+        height: 20,
+    });
+    assert!(!app.preview_surface_visible_for_images());
+    assert!(app.active_static_image_overlay_request().is_none());
+    assert!(app.present_preview_overlay().unwrap().is_empty());
+
+    app.toggle_preview_pane();
+    assert!(!app.preview_visible());
+    assert_eq!(app.status, "Preview pane disabled in config");
+    app.toggle_fullscreen_preview();
+    assert!(!app.preview_visible());
+    assert!(!app.preview_fullscreen());
+    assert_eq!(app.status, "Preview pane disabled in config");
+
+    drop(app);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

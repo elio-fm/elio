@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 impl App {
     pub(crate) fn prefetch_visible_nearby_pdf_entries(&mut self, limit: usize) {
-        if !self.preview.pdf.pdf_tools_available {
+        if self.previews_disabled() || !self.preview.pdf.pdf_tools_available {
             return;
         }
 
@@ -147,7 +147,10 @@ impl App {
 
     pub(crate) fn sync_pdf_preview_selection(&mut self) {
         self.clear_failed_static_image_state_if_needed();
-        if !self.terminal_image_overlay_available() || !self.preview.pdf.pdf_tools_available {
+        if self.previews_disabled()
+            || !self.terminal_image_overlay_available()
+            || !self.preview.pdf.pdf_tools_available
+        {
             self.preview.pdf.session = None;
             self.preview.pdf.activation_ready_at = None;
             self.clear_pending_pdf_work();
