@@ -44,7 +44,7 @@ pub(in crate::ui) fn render_duplicate_finder_overlay(
         return;
     }
 
-    let show_preview = app.duplicate_preview_visible()
+    let show_preview = app.duplicate_preview_available()
         && popup.width >= MIN_RESULTS_WIDTH_WITH_PREVIEW + MIN_PREVIEW_WIDTH
         && app.duplicate_file_count() > 0;
     if show_preview {

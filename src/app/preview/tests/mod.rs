@@ -108,6 +108,17 @@ fn preview_weight_zero_disables_preview_work() {
     assert!(app.active_static_image_overlay_request().is_none());
     assert!(app.present_preview_overlay().unwrap().is_empty());
 
+    app.open_duplicate_finder();
+    assert!(!app.duplicate_preview_available());
+    let duplicate_preview_was_visible = app.duplicate_preview_visible();
+    app.toggle_duplicate_preview();
+    assert_eq!(
+        app.duplicate_preview_visible(),
+        duplicate_preview_was_visible
+    );
+    assert_eq!(app.status, "Preview pane disabled in config");
+    assert!(!app.duplicate_preview_rendered());
+
     app.toggle_preview_pane();
     assert!(!app.preview_visible());
     assert_eq!(app.status, "Preview pane disabled in config");
