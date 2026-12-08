@@ -74,7 +74,10 @@ impl App {
     pub(crate) fn active_preview_visual_overlay_request_unchecked(
         &self,
     ) -> Option<static_images::StaticImageOverlayRequest> {
-        if !self.preview_surface_visible_for_images() || !self.terminal_image_overlay_available() {
+        if self.previews_disabled()
+            || !self.preview_surface_visible_for_images()
+            || !self.terminal_image_overlay_available()
+        {
             return None;
         }
         if self.duplicates_is_open() && !self.duplicate_preview_rendered() {

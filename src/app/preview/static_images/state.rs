@@ -54,7 +54,7 @@ impl App {
     }
 
     pub(crate) fn preview_surface_visible_for_images(&self) -> bool {
-        self.preview.visible || self.duplicate_preview_rendered()
+        !self.previews_disabled() && (self.preview.visible || self.duplicate_preview_rendered())
     }
 
     pub(crate) fn preview_will_use_static_image_surface_after_layout(&self) -> bool {
