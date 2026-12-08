@@ -26,7 +26,7 @@ pub(crate) use self::{
     portal::{ConfigurePortalTerminal, PortalConfig, ensure_portal_terminal},
     preview::PreviewConfig,
     tabs::{CloseLastTabBehavior, NewTabDestination, NewTabPosition, TabDestination, TabsConfig},
-    ui::{DateFormat, UiConfig},
+    ui::{DateFormat, MetadataField, UiConfig},
 };
 
 #[cfg(test)]

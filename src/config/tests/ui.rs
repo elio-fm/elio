@@ -1,5 +1,11 @@
 use super::super::*;
-use crate::{config::DateFormat, filesystem::SortMode};
+use crate::{
+    config::{
+        DateFormat,
+        MetadataField::{self, Modified, Permissions, Size},
+    },
+    filesystem::SortMode,
+};
 
 #[test]
 fn config_default_sort_defaults_and_valid_values() {
@@ -137,4 +143,59 @@ show_top_bar = true
     .expect("config should parse");
 
     assert!(config.ui.show_top_bar);
+}
+
+fn metadata_from(source: &str) -> Vec<MetadataField> {
+    Config::from_str(source)
+        .expect("config should parse")
+        .ui
+        .metadata
+        .as_slice()
+        .to_vec()
+}
+
+#[test]
+fn config_metadata_defaults_to_size_and_modified() {
+    assert_eq!(
+        Config::default_config().ui.metadata.as_slice(),
+        &[Size, Modified]
+    );
+    for source in ["", "[ui]"] {
+        assert_eq!(metadata_from(source), vec![Size, Modified]);
+    }
+}
+
+#[test]
+fn config_metadata_accepts_any_order_subset_or_empty_list() {
+    for (value, expected) in [
+        (
+            r#"["permissions", "size", "modified"]"#,
+            vec![Permissions, Size, Modified],
+        ),
+        (r#"["modified", "size"]"#, vec![Modified, Size]),
+        (r#"["modified"]"#, vec![Modified]),
+        ("[]", vec![]),
+    ] {
+        assert_eq!(
+            metadata_from(&format!("[ui]\nmetadata = {value}")),
+            expected
+        );
+    }
+}
+
+#[test]
+fn config_metadata_rejects_unknown_duplicate_or_malformed_values() {
+    for value in [
+        r#"["owner"]"#,
+        r#"["Size"]"#,
+        r#"["size", "size"]"#,
+        r#""size""#,
+        "true",
+        "{}",
+    ] {
+        assert!(
+            Config::from_str(&format!("[ui]\nmetadata = {value}")).is_err(),
+            "expected {value} to be rejected"
+        );
+    }
 }

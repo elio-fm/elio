@@ -89,3 +89,51 @@ fn leaves_regular_paths_unchanged() {
         r"C:\Users\migue"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn unix_mode_format_matches_ls_layout() {
+    assert_eq!(format_unix_mode('-', 0o644), "-rw-r--r--");
+    assert_eq!(format_unix_mode('d', 0o755), "drwxr-xr-x");
+    assert_eq!(format_unix_mode('l', 0o777), "lrwxrwxrwx");
+    assert_eq!(format_unix_mode('-', 0o000), "----------");
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_mode_format_shows_special_bits() {
+    assert_eq!(format_unix_mode('-', 0o4755), "-rwsr-xr-x");
+    assert_eq!(format_unix_mode('-', 0o4644), "-rwSr--r--");
+    assert_eq!(format_unix_mode('-', 0o2755), "-rwxr-sr-x");
+    assert_eq!(format_unix_mode('-', 0o2745), "-rwxr-Sr-x");
+    assert_eq!(format_unix_mode('d', 0o1777), "drwxrwxrwt");
+    assert_eq!(format_unix_mode('d', 0o1776), "drwxrwxrwT");
+}
+
+#[cfg(unix)]
+#[test]
+fn ls_permissions_read_the_entry_without_following_symlinks() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system time should be after unix epoch")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("elio-ls-permissions-{unique}"));
+    std::fs::create_dir_all(&root).expect("failed to create temp root");
+    let file = root.join("script.sh");
+    std::fs::write(&file, "#!/bin/sh\n").expect("failed to write file");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o750))
+        .expect("failed to set file permissions");
+    let link = root.join("script-link");
+    symlink(&file, &link).expect("failed to create symlink");
+
+    assert_eq!(format_ls_permissions(&file).as_deref(), Some("-rwxr-x---"));
+    assert_eq!(
+        format_ls_permissions(&link).map(|mode| mode.chars().next()),
+        Some(Some('l'))
+    );
+    assert_eq!(format_ls_permissions(&root.join("missing")), None);
+
+    std::fs::remove_dir_all(root).expect("failed to remove temp root");
+}
