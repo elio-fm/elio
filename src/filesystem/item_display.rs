@@ -143,6 +143,71 @@ fn format_decimal(value: f64, precision: usize) -> String {
     formatted
 }
 
+/// Formats an entry's type and permission bits like `ls -l`, for example
+/// `drwxr-xr-x`, `-rw-r--r--`, or `lrwxrwxrwx`, including setuid, setgid, and
+/// sticky bits.
+///
+/// Symbolic links are not followed, so a link reports its own mode rather than
+/// its target's. Returns `None` when the metadata cannot be read.
+#[cfg(unix)]
+pub(crate) fn format_ls_permissions(path: &Path) -> Option<String> {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    let file_type = metadata.file_type();
+    let kind = if file_type.is_symlink() {
+        'l'
+    } else if file_type.is_dir() {
+        'd'
+    } else if file_type.is_char_device() {
+        'c'
+    } else if file_type.is_block_device() {
+        'b'
+    } else if file_type.is_fifo() {
+        'p'
+    } else if file_type.is_socket() {
+        's'
+    } else {
+        '-'
+    };
+    Some(format_unix_mode(kind, metadata.permissions().mode()))
+}
+
+/// Permission columns are not shown on platforms without Unix mode bits.
+#[cfg(not(unix))]
+pub(crate) fn format_ls_permissions(_path: &Path) -> Option<String> {
+    None
+}
+
+/// Renders a type character and Unix mode bits as the ten-column `ls -l` string.
+#[cfg(unix)]
+fn format_unix_mode(kind: char, mode: u32) -> String {
+    let bit = |mask: u32, ch: char| if mode & mask != 0 { ch } else { '-' };
+    let special = |exec_mask: u32, special_mask: u32, set: char, unset: char| match (
+        mode & exec_mask != 0,
+        mode & special_mask != 0,
+    ) {
+        (true, true) => set,
+        (false, true) => unset,
+        (true, false) => 'x',
+        (false, false) => '-',
+    };
+    [
+        kind,
+        bit(0o400, 'r'),
+        bit(0o200, 'w'),
+        special(0o100, 0o4000, 's', 'S'),
+        bit(0o040, 'r'),
+        bit(0o020, 'w'),
+        special(0o010, 0o2000, 's', 'S'),
+        bit(0o004, 'r'),
+        bit(0o002, 'w'),
+        special(0o001, 0o1000, 't', 'T'),
+    ]
+    .iter()
+    .collect()
+}
+
 #[cfg(test)]
 #[path = "tests/item_display.rs"]
 mod tests;

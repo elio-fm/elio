@@ -9,6 +9,74 @@ pub(crate) enum DateFormat {
     Absolute,
 }
 
+/// A metadata field shown next to entries in list and grid views.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum MetadataField {
+    /// File size, or item count for folders.
+    Size,
+    /// Last modification time, formatted according to `date_format`.
+    Modified,
+    /// `ls -l`-style type and permission bits (Unix only).
+    Permissions,
+}
+
+impl MetadataField {
+    const ALL: [Self; 3] = [Self::Size, Self::Modified, Self::Permissions];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Size => "size",
+            Self::Modified => "modified",
+            Self::Permissions => "permissions",
+        }
+    }
+}
+
+/// The ordered, duplicate-free list of metadata fields from `[ui] metadata`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(try_from = "Vec<MetadataField>")]
+pub(crate) struct MetadataFields {
+    fields: [MetadataField; MetadataField::ALL.len()],
+    len: usize,
+}
+
+impl MetadataFields {
+    pub(crate) fn new(fields: &[MetadataField]) -> Result<Self, String> {
+        let mut result = Self {
+            fields: MetadataField::ALL,
+            len: 0,
+        };
+        for &field in fields {
+            if result.as_slice().contains(&field) {
+                return Err(format!("duplicate metadata field `{}`", field.name()));
+            }
+            result.fields[result.len] = field;
+            result.len += 1;
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn as_slice(&self) -> &[MetadataField] {
+        &self.fields[..self.len]
+    }
+}
+
+impl Default for MetadataFields {
+    fn default() -> Self {
+        Self::new(&[MetadataField::Size, MetadataField::Modified])
+            .expect("default metadata fields are unique")
+    }
+}
+
+impl TryFrom<Vec<MetadataField>> for MetadataFields {
+    type Error = String;
+
+    fn try_from(fields: Vec<MetadataField>) -> Result<Self, Self::Error> {
+        Self::new(&fields)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct UiConfig {
     pub show_top_bar: bool,
@@ -17,6 +85,7 @@ pub(crate) struct UiConfig {
     pub folders_first: bool,
     pub default_sort: SortMode,
     pub date_format: DateFormat,
+    pub metadata: MetadataFields,
     pub start_in_grid: bool,
 }
 
@@ -29,6 +98,7 @@ impl Default for UiConfig {
             folders_first: true,
             default_sort: SortMode::Name,
             date_format: DateFormat::Relative,
+            metadata: MetadataFields::default(),
             start_in_grid: false,
         }
     }
@@ -42,6 +112,7 @@ pub(super) struct UiConfigOverride {
     folders_first: Option<bool>,
     default_sort: Option<SortMode>,
     date_format: Option<DateFormat>,
+    metadata: Option<MetadataFields>,
     start_in_grid: Option<bool>,
 }
 
@@ -64,6 +135,9 @@ impl UiConfig {
         }
         if let Some(date_format) = overrides.date_format {
             self.date_format = date_format;
+        }
+        if let Some(metadata) = overrides.metadata {
+            self.metadata = metadata;
         }
         if let Some(start_in_grid) = overrides.start_in_grid {
             self.start_in_grid = start_in_grid;

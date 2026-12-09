@@ -1,8 +1,8 @@
 #[cfg(unix)]
 use super::super::file_browser_pane::symlink_target_detail;
 use super::super::file_browser_pane::{
-    active_indicator_color, compact_entry_name_spans, focused_tile_content_bg,
-    render_compact_list_row,
+    active_indicator_color, compact_entry_name_spans, focused_tile_content_bg, grid_tile_metadata,
+    render_compact_list_row, render_compact_list_row_with_metadata,
 };
 use super::super::helpers;
 use super::super::pane_layout::resolve_pane_layout;
@@ -1777,6 +1777,183 @@ fn compact_list_rows_hide_metadata_early_on_tight_widths() {
         !rendered.contains("ago"),
         "expected the compact row to hide modified metadata first, got: {rendered:?}"
     );
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[cfg(unix)]
+fn permissions_test_app(label: &str) -> (PathBuf, App) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_path(label);
+    fs::create_dir_all(&root).expect("failed to create temp root");
+    let file_path = root.join("notes.txt");
+    fs::write(&file_path, "hello").expect("failed to write test file");
+    fs::set_permissions(&file_path, fs::Permissions::from_mode(0o640))
+        .expect("failed to set test file permissions");
+    let app = App::new_at(root.clone()).expect("app should load temp directory");
+    (root, app)
+}
+
+#[cfg(unix)]
+#[test]
+fn compact_list_rows_hide_permissions_by_default() {
+    let (root, app) = permissions_test_app("compact-list-permissions-default");
+    let entry = app
+        .file_browser
+        .entries
+        .first()
+        .expect("entry should be present");
+
+    let rendered = line_text(&render_compact_list_row(
+        &app,
+        entry,
+        false,
+        120,
+        theme::palette(),
+    ));
+    assert!(
+        rendered.contains("5 B") && rendered.contains("ago"),
+        "expected the default size and modified columns, got: {rendered:?}"
+    );
+    assert!(
+        !rendered.contains("-rw-r-----"),
+        "expected permissions to be opt-in, got: {rendered:?}"
+    );
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[cfg(unix)]
+#[test]
+fn compact_list_rows_follow_the_configured_metadata_order() {
+    use crate::config::MetadataField::{Modified, Permissions, Size};
+
+    let (root, app) = permissions_test_app("compact-list-metadata-order");
+    let entry = app
+        .file_browser
+        .entries
+        .first()
+        .expect("entry should be present");
+    let render = |width, metadata: &[_]| {
+        line_text(&render_compact_list_row_with_metadata(
+            &app,
+            entry,
+            false,
+            width,
+            theme::palette(),
+            metadata,
+        ))
+    };
+
+    let appended = render(120, &[Size, Modified, Permissions]);
+    let size_index = appended.find("5 B").expect("size column should be shown");
+    let modified_index = appended
+        .find("ago")
+        .expect("modified column should be shown");
+    let permissions_index = appended
+        .find("-rw-r-----")
+        .expect("permissions column should be shown");
+    assert!(
+        size_index < modified_index && modified_index < permissions_index,
+        "expected size, modified, permissions order, got: {appended:?}"
+    );
+
+    let reordered = render(120, &[Permissions, Size]);
+    let permissions_index = reordered
+        .find("-rw-r-----")
+        .expect("permissions column should be shown");
+    let size_index = reordered.find("5 B").expect("size column should be shown");
+    assert!(
+        permissions_index < size_index,
+        "expected permissions before size, got: {reordered:?}"
+    );
+    assert!(
+        !reordered.contains("ago"),
+        "expected the unlisted modified column to be hidden, got: {reordered:?}"
+    );
+
+    let empty = render(120, &[]);
+    assert!(
+        !empty.contains("5 B") && !empty.contains("ago") && !empty.contains("-rw-r-----"),
+        "expected no metadata columns, got: {empty:?}"
+    );
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[cfg(unix)]
+#[test]
+fn compact_list_rows_drop_trailing_metadata_first_on_tight_widths() {
+    use crate::config::MetadataField::{Modified, Permissions, Size};
+
+    let (root, app) = permissions_test_app("compact-list-metadata-priority");
+    let entry = app
+        .file_browser
+        .entries
+        .first()
+        .expect("entry should be present");
+    let render = |width, metadata: &[_]| {
+        line_text(&render_compact_list_row_with_metadata(
+            &app,
+            entry,
+            false,
+            width,
+            theme::palette(),
+            metadata,
+        ))
+    };
+
+    let medium = render(52, &[Size, Modified, Permissions]);
+    assert!(
+        medium.contains("5 B") && medium.contains("ago"),
+        "expected the leading columns to stay visible, got: {medium:?}"
+    );
+    assert!(
+        !medium.contains("-rw-r-----"),
+        "expected the last configured column to be hidden first, got: {medium:?}"
+    );
+
+    let reordered = render(52, &[Permissions, Modified, Size]);
+    assert!(
+        reordered.contains("-rw-r-----") && reordered.contains("ago"),
+        "expected the leading columns to stay visible, got: {reordered:?}"
+    );
+    assert!(
+        !reordered.contains("5 B"),
+        "expected the last configured column to be hidden first, got: {reordered:?}"
+    );
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[cfg(unix)]
+#[test]
+fn grid_tiles_show_configured_metadata_up_to_the_zoom_line_count() {
+    use crate::config::MetadataField::{Modified, Permissions, Size};
+
+    let (root, app) = permissions_test_app("grid-tile-metadata");
+    let entry = app
+        .file_browser
+        .entries
+        .first()
+        .expect("entry should be present");
+    let default = [Size, Modified];
+
+    let zoom0 = grid_tile_metadata(&app, entry, &default, 1);
+    assert_eq!(zoom0, vec!["5 B".to_string()]);
+    let zoom1 = grid_tile_metadata(&app, entry, &default, 2);
+    assert_eq!(zoom1.len(), 2);
+    assert_eq!(zoom1[0], "5 B");
+    assert!(zoom1[1].ends_with("ago"), "got: {zoom1:?}");
+
+    let all = grid_tile_metadata(&app, entry, &[Permissions, Modified, Size], 4);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0], "-rw-r-----");
+    assert!(all[1].ends_with("ago"), "got: {all:?}");
+    assert_eq!(all[2], "5 B");
+
+    assert!(grid_tile_metadata(&app, entry, &[], 4).is_empty());
 
     fs::remove_dir_all(root).expect("failed to remove temp root");
 }

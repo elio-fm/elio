@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added image previews in Contour. ([#372])
 - Added FileChooser portal support for LXTerminal and Contour. ([#410])
 - Made fuzzy finder navigation and text cursor movement rebindable, with Emacs-style shortcuts enabled by default. ([#399])
+- Added `[ui] metadata` to choose which item details list and grid views show and in which order, including an opt-in `ls -l`-style `permissions` field on Unix (for example `-rw-r--r--`). ([#421])
 
 ### Changed
 
@@ -453,6 +454,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.1.0]: https://github.com/elio-fm/elio/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/elio-fm/elio/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/elio-fm/elio/releases/tag/v1.0.0
+[#421]: https://github.com/elio-fm/elio/pull/421
 [#420]: https://github.com/elio-fm/elio/discussions/420
 [#410]: https://github.com/elio-fm/elio/issues/410
 [#404]: https://github.com/elio-fm/elio/issues/404

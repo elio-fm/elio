@@ -3,12 +3,12 @@ use super::scrollbars::{
     ScrollbarContext, ScrollbarSpec, render_browser_scrollbar, split_scrollbar_area,
 };
 use crate::app::{App, EntryHit, ScreenRegions, ScrollbarTarget, ViewMetrics};
-use crate::config::{self, DateFormat};
+use crate::config::{self, DateFormat, MetadataField};
 use crate::file_browser::ViewMode;
 use crate::file_operations::ClipOp;
 use crate::filesystem::{
-    Entry, format_size, format_size_parts, format_time_absolute, format_time_ago,
-    sanitize_terminal_text, symlink_target_display_label,
+    Entry, format_ls_permissions, format_size, format_size_parts, format_time_absolute,
+    format_time_ago, sanitize_terminal_text, symlink_target_display_label,
 };
 use crate::theme::{self, Palette};
 use ratatui::{
@@ -429,14 +429,32 @@ pub(super) fn render_compact_list_row(
     row_width: u16,
     palette: Palette,
 ) -> Line<'static> {
+    render_compact_list_row_with_metadata(
+        app,
+        entry,
+        selected,
+        row_width,
+        palette,
+        config::ui().metadata.as_slice(),
+    )
+}
+
+pub(super) fn render_compact_list_row_with_metadata(
+    app: &App,
+    entry: &Entry,
+    selected: bool,
+    row_width: u16,
+    palette: Palette,
+    metadata: &[MetadataField],
+) -> Line<'static> {
     const COMPACT_PREFIX_WIDTH: usize = 4;
     const COMPACT_NAME_MIN_WIDTH: usize = 18;
     const COMPACT_NAME_SOFT_MAX_WIDTH: usize = 56;
     const COMPACT_DETAIL_SLOT_WIDTH: usize = 10;
     const COMPACT_RELATIVE_MODIFIED_SLOT_WIDTH: usize = 10;
     const COMPACT_ABSOLUTE_MODIFIED_SLOT_WIDTH: usize = 12;
-    const COMPACT_METADATA_LEADING_GAP: usize = 2;
-    const COMPACT_METADATA_COLUMN_GAP: usize = 1;
+    const COMPACT_PERMISSIONS_SLOT_WIDTH: usize = 10;
+    const COMPACT_METADATA_GAP: &str = "  ";
     const COMPACT_MAX_TRAILING_GAP: usize = 1;
     const COMPACT_SYMLINK_INLINE_MIN_WIDTH: usize = 12;
 
@@ -493,57 +511,44 @@ pub(super) fn render_compact_list_row(
     let symlink_target = symlink_target_label(entry);
     let show_inline_symlink_target =
         symlink_target.is_some() && available_width >= COMPACT_SYMLINK_INLINE_MIN_WIDTH;
-    let detail_text = if show_inline_symlink_target {
-        String::new()
-    } else {
-        compact_entry_detail(app, entry, COMPACT_DETAIL_SLOT_WIDTH).unwrap_or_default()
-    };
-    let detail_slot_width = if detail_text.is_empty() {
-        0
-    } else {
-        COMPACT_DETAIL_SLOT_WIDTH
-    };
-    let modified_text = entry_modified(entry);
     let modified_slot_width = match config::ui().date_format {
         DateFormat::Relative => COMPACT_RELATIVE_MODIFIED_SLOT_WIDTH,
         DateFormat::Absolute => COMPACT_ABSOLUTE_MODIFIED_SLOT_WIDTH,
     };
 
+    // Columns follow the configured order, which is also their priority: each
+    // one is shown only while the name keeps its minimum width, and once one
+    // does not fit, the rest are dropped too. A column is only formatted after
+    // it is known to fit, so disabled or hidden fields cost nothing. Fields
+    // without a value for this entry (for example a folder whose item count is
+    // still loading) are skipped without reserving space.
     let mut reserved_metadata_width = 0usize;
-    let mut show_detail = false;
-    let mut show_modified = false;
-
-    if !show_inline_symlink_target
-        && detail_slot_width > 0
-        && available_width
-            >= min_name_width
-                .saturating_add(COMPACT_METADATA_LEADING_GAP)
-                .saturating_add(detail_slot_width)
-    {
-        show_detail = true;
-        reserved_metadata_width = reserved_metadata_width
-            .saturating_add(COMPACT_METADATA_LEADING_GAP)
-            .saturating_add(detail_slot_width);
-    }
-    if !show_inline_symlink_target
-        && available_width
-            >= min_name_width
-                .saturating_add(reserved_metadata_width)
-                .saturating_add(if show_detail {
-                    COMPACT_METADATA_COLUMN_GAP + 1
-                } else {
-                    COMPACT_METADATA_LEADING_GAP
-                })
-                .saturating_add(modified_slot_width)
-    {
-        show_modified = true;
-        reserved_metadata_width = reserved_metadata_width
-            .saturating_add(if show_detail {
-                COMPACT_METADATA_COLUMN_GAP + 1
-            } else {
-                COMPACT_METADATA_LEADING_GAP
-            })
-            .saturating_add(modified_slot_width);
+    let mut metadata_columns = Vec::new();
+    if !show_inline_symlink_target {
+        for &field in metadata {
+            let slot_width = match field {
+                MetadataField::Size => COMPACT_DETAIL_SLOT_WIDTH,
+                MetadataField::Modified => modified_slot_width,
+                MetadataField::Permissions => COMPACT_PERMISSIONS_SLOT_WIDTH,
+            };
+            let column_width = COMPACT_METADATA_GAP.len() + slot_width;
+            if available_width
+                < min_name_width
+                    .saturating_add(reserved_metadata_width)
+                    .saturating_add(column_width)
+            {
+                break;
+            }
+            let text = match field {
+                MetadataField::Size => compact_entry_detail(app, entry, COMPACT_DETAIL_SLOT_WIDTH),
+                MetadataField::Modified => Some(pad_left(entry_modified(entry), slot_width)),
+                MetadataField::Permissions => format_ls_permissions(&entry.path),
+            };
+            if let Some(text) = text {
+                reserved_metadata_width = reserved_metadata_width.saturating_add(column_width);
+                metadata_columns.push(text);
+            }
+        }
     }
 
     let max_name_width = available_width
@@ -576,16 +581,9 @@ pub(super) fn render_compact_list_row(
         name_style,
         muted_style,
     ));
-    if show_detail {
-        spans.push(Span::raw("  "));
-        spans.push(Span::styled(detail_text, muted_style));
-    }
-    if show_modified {
-        spans.push(Span::raw("  "));
-        spans.push(Span::styled(
-            pad_left(modified_text, modified_slot_width),
-            muted_style,
-        ));
+    for column in metadata_columns {
+        spans.push(Span::raw(COMPACT_METADATA_GAP));
+        spans.push(Span::styled(column, muted_style));
     }
 
     Line::from(spans)
@@ -1073,8 +1071,6 @@ fn render_tile(
         horizontal: spec.padding_x,
         vertical: 0,
     });
-    let detail = entry_detail(app, entry);
-    let modified = entry_modified(entry);
     let mut lines = Vec::new();
     if spec.show_kind_hint {
         lines.push(Line::from(Span::styled(
@@ -1086,24 +1082,22 @@ fn render_tile(
             ),
         )));
     }
-    if let Some(detail) = detail {
-        lines.push(Line::from(Span::styled(
-            detail,
+    let metadata_lines = grid_tile_metadata(
+        app,
+        entry,
+        config::ui().metadata.as_slice(),
+        (content.height as usize).saturating_sub(lines.len()),
+    );
+    lines.extend(metadata_lines.into_iter().map(|text| {
+        Line::from(Span::styled(
+            text,
             theme::focused_entry_reverse_style(
                 selected,
                 content_bg,
                 Style::default().fg(palette.muted),
             ),
-        )));
-    }
-    lines.push(Line::from(Span::styled(
-        modified,
-        theme::focused_entry_reverse_style(
-            selected,
-            content_bg,
-            Style::default().fg(palette.muted),
-        ),
-    )));
+        ))
+    }));
     if content.height > 0 {
         frame.render_widget(
             Block::default().style(Style::default().bg(content_bg).fg(palette.text)),
@@ -1130,6 +1124,27 @@ fn render_tile(
             },
         );
     }
+}
+
+/// Returns the metadata lines for a grid tile in the configured order, one field
+/// per line, stopping once `max_lines` are filled so fields that would not be
+/// visible at the current zoom level are never read or formatted. Fields
+/// without a value for this entry are skipped and the next one moves up.
+pub(super) fn grid_tile_metadata(
+    app: &App,
+    entry: &Entry,
+    metadata: &[MetadataField],
+    max_lines: usize,
+) -> Vec<String> {
+    metadata
+        .iter()
+        .filter_map(|field| match field {
+            MetadataField::Size => entry_detail(app, entry),
+            MetadataField::Modified => Some(entry_modified(entry)),
+            MetadataField::Permissions => format_ls_permissions(&entry.path),
+        })
+        .take(max_lines)
+        .collect()
 }
 
 fn entry_kind_hint(entry: &Entry) -> &'static str {
