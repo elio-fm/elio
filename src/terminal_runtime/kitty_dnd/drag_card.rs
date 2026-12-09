@@ -2,11 +2,11 @@ use std::{
     collections::{HashMap, HashSet},
     env, fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Mutex, OnceLock},
     thread,
 };
 
-use fontdue::{Font, FontSettings};
+use crate::terminal_images::font_render::Font;
 use image::{ImageEncoder, codecs::png::PngEncoder};
 use ratatui::style::Color;
 
@@ -56,7 +56,16 @@ pub(in crate::terminal_runtime) fn prewarm_drag_image_renderer() {
         .name("elio-drag-image-prewarm".to_string())
         .spawn(|| {
             if let Some(fonts) = font_cache().get_or_init(load_font_from_disk).as_ref() {
-                let _ = load_glyph_fallbacks_for_text(fonts, PREWARM_DRAG_ICONS);
+                let glyph_fallbacks = load_glyph_fallbacks_for_text(fonts, PREWARM_DRAG_ICONS);
+                let render_fonts = RenderFontSet {
+                    base: fonts,
+                    glyph_fallbacks,
+                };
+                for ch in PREWARM_DRAG_ICONS.chars() {
+                    if let Some(font) = font_for_char(&render_fonts, ch) {
+                        let _ = font.rasterize(ch, ICON_SIZE);
+                    }
+                }
             }
         });
 }
@@ -302,7 +311,7 @@ struct FontSet {
 
 struct RenderFontSet<'a> {
     base: &'a FontSet,
-    glyph_fallbacks: Vec<Arc<Font>>,
+    glyph_fallbacks: Vec<Font>,
 }
 
 #[derive(Clone, Copy)]
@@ -346,14 +355,12 @@ fn load_font_from_disk() -> Option<FontSet> {
     })
 }
 
-fn load_glyph_fallbacks_for_text(fonts: &FontSet, text: &str) -> Vec<Arc<Font>> {
+fn load_glyph_fallbacks_for_text(fonts: &FontSet, text: &str) -> Vec<Font> {
     let mut seen_chars = HashSet::new();
     let mut fallbacks = Vec::new();
 
     for ch in text.chars() {
-        if !seen_chars.insert(ch)
-            || font_set_has_char(fonts, ch)
-            || arc_fonts_have_char(&fallbacks, ch)
+        if !seen_chars.insert(ch) || font_set_has_char(fonts, ch) || fonts_have_char(&fallbacks, ch)
         {
             continue;
         }
@@ -366,12 +373,12 @@ fn load_glyph_fallbacks_for_text(fonts: &FontSet, text: &str) -> Vec<Arc<Font>> 
     fallbacks
 }
 
-fn glyph_fallback_cache() -> &'static Mutex<HashMap<char, Option<Arc<Font>>>> {
-    static CACHE: OnceLock<Mutex<HashMap<char, Option<Arc<Font>>>>> = OnceLock::new();
+fn glyph_fallback_cache() -> &'static Mutex<HashMap<char, Option<Font>>> {
+    static CACHE: OnceLock<Mutex<HashMap<char, Option<Font>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn cached_glyph_fallback(ch: char) -> Option<Arc<Font>> {
+fn cached_glyph_fallback(ch: char) -> Option<Font> {
     {
         let mut cache = glyph_fallback_cache()
             .lock()
@@ -385,28 +392,64 @@ fn cached_glyph_fallback(ch: char) -> Option<Arc<Font>> {
             .find(|font| font.lookup_glyph_index(ch) != 0)
             .cloned()
         {
-            cache.insert(ch, Some(Arc::clone(&font)));
+            cache_fallback(&mut cache, ch, Some(font.clone()));
             return Some(font);
         }
     }
 
     let resolved = load_glyph_fallback(ch);
-    glyph_fallback_cache()
-        .lock()
-        .expect("glyph fallback cache lock")
-        .insert(ch, resolved.clone());
+    cache_fallback(
+        &mut glyph_fallback_cache()
+            .lock()
+            .expect("glyph fallback cache lock"),
+        ch,
+        resolved.clone(),
+    );
     resolved
 }
 
-fn load_glyph_fallback(ch: char) -> Option<Arc<Font>> {
+// Bound both the character index and the font data it can keep alive.
+fn cache_fallback(cache: &mut HashMap<char, Option<Font>>, ch: char, font: Option<Font>) {
+    const MAX_ENTRIES: usize = 128;
+    const MAX_BYTES: usize = crate::terminal_images::font_render::FONT_CACHE_BYTES;
+    if font
+        .as_ref()
+        .is_some_and(|font| font.cache_identity_and_size().1 > MAX_BYTES)
+    {
+        return;
+    }
+    cache.insert(ch, font);
+    loop {
+        let mut seen = HashSet::new();
+        let bytes = cache
+            .values()
+            .filter_map(Option::as_ref)
+            .fold(0usize, |total, font| {
+                let (id, size) = font.cache_identity_and_size();
+                if seen.insert(id) {
+                    total.saturating_add(size)
+                } else {
+                    total
+                }
+            });
+        if cache.len() <= MAX_ENTRIES && bytes <= MAX_BYTES {
+            break;
+        }
+        let Some(key) = cache.keys().copied().find(|key| *key != ch).or(Some(ch)) else {
+            break;
+        };
+        cache.remove(&key);
+    }
+}
+
+fn load_glyph_fallback(ch: char) -> Option<Font> {
     let path = platform_fonts::resolve_char(ch)?;
     let font = load_font(&path)?;
-    (font.lookup_glyph_index(ch) != 0).then(|| Arc::new(font))
+    (font.lookup_glyph_index(ch) != 0).then_some(font)
 }
 
 fn load_font(path: &Path) -> Option<Font> {
-    let bytes = fs::read(path).ok()?;
-    Font::from_bytes(bytes, FontSettings::default()).ok()
+    crate::terminal_images::font_render::load(path, 0)
 }
 
 fn kitty_font_family() -> Option<String> {
@@ -879,10 +922,6 @@ fn fonts_have_char(fonts: &[Font], ch: char) -> bool {
     fonts.iter().any(|font| font.lookup_glyph_index(ch) != 0)
 }
 
-fn arc_fonts_have_char(fonts: &[Arc<Font>], ch: char) -> bool {
-    fonts.iter().any(|font| font.lookup_glyph_index(ch) != 0)
-}
-
 fn font_for_char_or_primary<'a>(
     fonts: &'a RenderFontSet<'_>,
     ch: char,
@@ -914,7 +953,6 @@ fn font_for_char<'a>(fonts: &'a RenderFontSet<'_>, ch: char) -> Option<&'a Font>
                 .glyph_fallbacks
                 .iter()
                 .find(|font| font.lookup_glyph_index(ch) != 0)
-                .map(Arc::as_ref)
         })
 }
 
