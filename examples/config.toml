@@ -8,6 +8,8 @@
 # default_sort = "name"  # initial browser sort: name, modified, or size (cycle with s)
 # date_format = "relative"  # relative or absolute timestamps for items
 # metadata = ["size", "modified"]  # item details and their order: size, modified, permissions (Unix); [] hides all
+# narrow_width = 0  # list rows narrower than this many columns use narrow_metadata (0 disables)
+# narrow_metadata = ["modified"]  # item details for narrow list rows, like metadata; [] shows names only
 # start_in_grid = false  # open in grid view on startup (toggle with v)
 
 # [preview]

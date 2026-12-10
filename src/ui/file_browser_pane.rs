@@ -435,7 +435,7 @@ pub(super) fn render_compact_list_row(
         selected,
         row_width,
         palette,
-        config::ui().metadata.as_slice(),
+        config::ui().list_metadata(row_width).as_slice(),
     )
 }
 
