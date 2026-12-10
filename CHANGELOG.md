@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added FileChooser portal support for LXTerminal and Contour. ([#410])
 - Made fuzzy finder navigation and text cursor movement rebindable, with Emacs-style shortcuts enabled by default. ([#399])
 - Added `[ui] metadata` to choose which item details list and grid views show and in which order, including an opt-in `ls -l`-style `permissions` field on Unix (for example `-rw-r--r--`). ([#421])
+- Added `[ui] narrow_width` and `[ui] narrow_metadata` to show a different set of item details in list rows narrower than a chosen width.
 
 ### Changed
 

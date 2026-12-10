@@ -86,6 +86,8 @@ pub(crate) struct UiConfig {
     pub default_sort: SortMode,
     pub date_format: DateFormat,
     pub metadata: MetadataFields,
+    pub narrow_width: u16,
+    pub narrow_metadata: Option<MetadataFields>,
     pub start_in_grid: bool,
 }
 
@@ -99,6 +101,8 @@ impl Default for UiConfig {
             default_sort: SortMode::Name,
             date_format: DateFormat::Relative,
             metadata: MetadataFields::default(),
+            narrow_width: 0,
+            narrow_metadata: None,
             start_in_grid: false,
         }
     }
@@ -113,6 +117,8 @@ pub(super) struct UiConfigOverride {
     default_sort: Option<SortMode>,
     date_format: Option<DateFormat>,
     metadata: Option<MetadataFields>,
+    narrow_width: Option<u16>,
+    narrow_metadata: Option<MetadataFields>,
     start_in_grid: Option<bool>,
 }
 
@@ -139,8 +145,24 @@ impl UiConfig {
         if let Some(metadata) = overrides.metadata {
             self.metadata = metadata;
         }
+        if let Some(narrow_width) = overrides.narrow_width {
+            self.narrow_width = narrow_width;
+        }
+        if let Some(narrow_metadata) = overrides.narrow_metadata {
+            self.narrow_metadata = Some(narrow_metadata);
+        }
         if let Some(start_in_grid) = overrides.start_in_grid {
             self.start_in_grid = start_in_grid;
+        }
+    }
+
+    /// Returns the metadata fields for a list row of the given width: the
+    /// `narrow_metadata` fields when the row is narrower than `narrow_width`,
+    /// otherwise the regular `metadata` fields.
+    pub(crate) fn list_metadata(&self, row_width: u16) -> MetadataFields {
+        match self.narrow_metadata {
+            Some(narrow) if row_width < self.narrow_width => narrow,
+            _ => self.metadata,
         }
     }
 }

@@ -199,3 +199,74 @@ fn config_metadata_rejects_unknown_duplicate_or_malformed_values() {
         );
     }
 }
+
+fn list_metadata_at(source: &str, row_width: u16) -> Vec<MetadataField> {
+    Config::from_str(source)
+        .expect("config should parse")
+        .ui
+        .list_metadata(row_width)
+        .as_slice()
+        .to_vec()
+}
+
+#[test]
+fn config_narrow_metadata_is_disabled_by_default() {
+    let ui = Config::default_config().ui;
+    assert_eq!(ui.narrow_width, 0);
+    assert_eq!(ui.narrow_metadata, None);
+    for row_width in [0, 1, 40, u16::MAX] {
+        assert_eq!(list_metadata_at("", row_width), vec![Size, Modified]);
+    }
+}
+
+#[test]
+fn config_narrow_metadata_replaces_metadata_below_narrow_width() {
+    let source = r#"
+[ui]
+metadata = ["size", "modified", "permissions"]
+narrow_width = 60
+narrow_metadata = ["modified"]
+"#;
+    assert_eq!(list_metadata_at(source, 59), vec![Modified]);
+    assert_eq!(list_metadata_at(source, 1), vec![Modified]);
+    assert_eq!(
+        list_metadata_at(source, 60),
+        vec![Size, Modified, Permissions]
+    );
+    assert_eq!(
+        list_metadata_at(source, 120),
+        vec![Size, Modified, Permissions]
+    );
+
+    let names_only = "[ui]\nnarrow_width = 60\nnarrow_metadata = []";
+    assert_eq!(list_metadata_at(names_only, 59), vec![]);
+    assert_eq!(list_metadata_at(names_only, 60), vec![Size, Modified]);
+}
+
+#[test]
+fn config_narrow_metadata_needs_both_settings() {
+    assert_eq!(
+        list_metadata_at("[ui]\nnarrow_width = 60", 40),
+        vec![Size, Modified]
+    );
+    assert_eq!(
+        list_metadata_at("[ui]\nnarrow_metadata = []", 40),
+        vec![Size, Modified]
+    );
+}
+
+#[test]
+fn config_narrow_settings_reject_invalid_values() {
+    for value in ["-1", "65536", "\"60\"", "true", "[]"] {
+        assert!(
+            Config::from_str(&format!("[ui]\nnarrow_width = {value}")).is_err(),
+            "expected narrow_width = {value} to be rejected"
+        );
+    }
+    for value in [r#"["owner"]"#, r#"["size", "size"]"#, r#""size""#, "true"] {
+        assert!(
+            Config::from_str(&format!("[ui]\nnarrow_metadata = {value}")).is_err(),
+            "expected narrow_metadata = {value} to be rejected"
+        );
+    }
+}
