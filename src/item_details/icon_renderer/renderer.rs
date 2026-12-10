@@ -1,14 +1,14 @@
-use fontdue::{Font, FontSettings};
+use crate::terminal_images::font_render::{Font, Metrics};
 use image::{ImageEncoder, codecs::png::PngEncoder};
 use ratatui::style::Color;
 use std::{
     collections::HashMap,
-    env, fs,
+    env,
     fs::OpenOptions,
     io::Write,
     path::PathBuf,
     sync::{
-        Arc, Mutex, OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -16,7 +16,7 @@ use std::{
 const ICON_FONT_SIZE: f32 = 56.0;
 const ICON_HEIGHT: u32 = 72;
 const MAX_ICON_WIDTH: u32 = 512;
-type RasterizedGlyphs = Vec<(fontdue::Metrics, Vec<u8>)>;
+type RasterizedGlyphs = Vec<(Metrics, Vec<u8>)>;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) struct ResolvedFont {
@@ -48,7 +48,9 @@ pub(crate) fn prewarm_icon_renderer() {
         .name("elio-item-icon-prewarm".to_owned())
         .spawn(|| {
             for ch in "󰆍󰒓󰈔󰈙".chars() {
-                let _ = font_for_character(ch);
+                if let Some(font) = font_for_character(ch) {
+                    let _ = font.rasterize(ch, ICON_FONT_SIZE);
+                }
             }
         });
 }
@@ -168,26 +170,9 @@ fn rasterize_glyphs(icon: &str, font_size: f32) -> Option<(RasterizedGlyphs, f32
     Some((glyphs, min_x, max_x))
 }
 
-fn font_for_character(ch: char) -> Option<Arc<Font>> {
-    static FONTS: OnceLock<Mutex<HashMap<ResolvedFont, Arc<Font>>>> = OnceLock::new();
+fn font_for_character(ch: char) -> Option<Font> {
     let source = font_source_for_character(ch)?;
-    let fonts = FONTS.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(font) = fonts.lock().ok()?.get(&source).cloned() {
-        return Some(font);
-    }
-    let bytes = fs::read(&source.path).ok()?;
-    let font = Arc::new(
-        Font::from_bytes(
-            bytes,
-            FontSettings {
-                collection_index: source.collection_index,
-                ..FontSettings::default()
-            },
-        )
-        .ok()?,
-    );
-    fonts.lock().ok()?.insert(source, font.clone());
-    Some(font)
+    crate::terminal_images::font_render::load(&source.path, source.collection_index)
 }
 
 fn font_source_for_character(ch: char) -> Option<ResolvedFont> {
@@ -197,7 +182,13 @@ fn font_source_for_character(ch: char) -> Option<ResolvedFont> {
         return Some(source);
     }
     let source = resolve_font_source(ch)?;
-    sources.lock().ok()?.insert(ch, source.clone());
+    let mut sources = sources.lock().ok()?;
+    if sources.len() >= 256
+        && let Some(key) = sources.keys().next().copied()
+    {
+        sources.remove(&key);
+    }
+    sources.insert(ch, source.clone());
     Some(source)
 }
 

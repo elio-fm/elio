@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed a Kitty warning caused by enabling `modifyOtherKeys` alongside keyboard enhancement. ([#404])
 - Fixed HEIC image previews displaying with incorrect orientation. ([#403])
 - Fixed `layout.panes.preview = 0` still generating previews in the background. ([#420])
+- Reduced memory consumption through more efficient font rendering.
 
 ## [1.15.0] - 2026-11-02
 

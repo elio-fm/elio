@@ -1,3 +1,4 @@
+pub(crate) mod font_render;
 mod geometry;
 mod iterm;
 mod kitty;

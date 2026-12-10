@@ -76,3 +76,19 @@ fn drag_image_pixel_len_rejects_oversized_or_overflowing_buffers() {
     assert_eq!(super::drag_image_pixel_len(1025, 1024), None);
     assert_eq!(super::drag_image_pixel_len(u32::MAX, u32::MAX), None);
 }
+
+#[test]
+fn glyph_fallback_cache_is_bounded_and_shares_fonts() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/terminal_images/tests/fixtures/font-rendering/test.ttc");
+    let font = crate::terminal_images::font_render::load(&path, 0).expect("test font");
+    let mut cache = std::collections::HashMap::new();
+    for codepoint in 0x1000..0x1080 {
+        let ch = char::from_u32(codepoint).unwrap();
+        super::cache_fallback(&mut cache, ch, Some(font.clone()));
+    }
+    assert_eq!(cache.len(), 128);
+    super::cache_fallback(&mut cache, '\u{1080}', None);
+    assert_eq!(cache.len(), 128);
+    assert!(cache.contains_key(&'\u{1080}'));
+}
