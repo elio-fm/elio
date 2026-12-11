@@ -1,9 +1,152 @@
 use super::*;
 use std::{
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+#[derive(Clone, Default)]
+struct CapturedOutput(Arc<Mutex<Vec<u8>>>);
+
+impl Write for CapturedOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn outgoing_drag_restores_hover_after_end_error_and_own_drop_data() {
+    use crate::terminal_runtime::tui_drawing::ThreadedWriter;
+    use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
+
+    let output = CapturedOutput::default();
+    let writer = ThreadedWriter::new(Box::new(output.clone()));
+    let drainer = writer.drainer();
+    let backend = CrosstermBackend::new(writer);
+    let mut terminal = Terminal::with_options(
+        backend,
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, 80, 24)),
+        },
+    )
+    .unwrap();
+    let mut app = App::new_at(std::env::temp_dir()).unwrap();
+    let mut drag = PendingDragOut::default();
+    let mut drop = PendingDropIn::default();
+
+    for ending in [
+        KittyDndEvent::DragEnded { cancelled: true },
+        KittyDndEvent::DragError {
+            message: "failed".into(),
+        },
+        KittyDndEvent::DropData {
+            mime_index: 0,
+            paths: vec![],
+            unsupported_schemes: vec![],
+        },
+    ] {
+        output.0.lock().unwrap().clear();
+        app.remember_drag_candidate(PathBuf::from("/tmp/example.txt"));
+        handle_event(
+            &mut terminal,
+            &mut app,
+            KittyDndEvent::DragOffer { x: 1, y: 1 },
+            &mut drag,
+            &mut drop,
+        )
+        .unwrap();
+        drainer.drain();
+        let started = output.0.lock().unwrap().clone();
+        assert!(
+            started
+                .windows(start_drag_sequence().len())
+                .any(|bytes| bytes == start_drag_sequence().as_bytes())
+        );
+        assert!(started.ends_with(b"\x1b[?1003l"));
+        assert!(drag.active);
+        handle_event(&mut terminal, &mut app, ending, &mut drag, &mut drop).unwrap();
+        drainer.drain();
+        assert!(output.0.lock().unwrap().ends_with(b"\x1b[?1003h"));
+        assert!(!drag.active);
+    }
+}
+
+#[test]
+fn successful_own_drop_restores_hover_and_clears_drag() {
+    use crate::terminal_runtime::tui_drawing::ThreadedWriter;
+    use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
+
+    let root = temp_path("own-drop-hover");
+    let source_dir = root.join("source");
+    let destination_dir = root.join("destination");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::create_dir_all(&destination_dir).unwrap();
+    let source = source_dir.join("report.txt");
+    fs::write(&source, "payload").unwrap();
+
+    let output = CapturedOutput::default();
+    let writer = ThreadedWriter::new(Box::new(output.clone()));
+    let drainer = writer.drainer();
+    let mut terminal = Terminal::with_options(
+        CrosstermBackend::new(writer),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, 80, 24)),
+        },
+    )
+    .unwrap();
+    let mut app = App::new_at(destination_dir.clone()).unwrap();
+    let mut drag = PendingDragOut::default();
+    let mut drop = PendingDropIn::default();
+    app.remember_drag_candidate(source);
+    handle_event(
+        &mut terminal,
+        &mut app,
+        KittyDndEvent::DragOffer { x: 1, y: 1 },
+        &mut drag,
+        &mut drop,
+    )
+    .unwrap();
+    drainer.drain();
+    assert!(drag.active);
+    assert!(output.0.lock().unwrap().ends_with(b"\x1b[?1003l"));
+
+    handle_event(
+        &mut terminal,
+        &mut app,
+        KittyDndEvent::DropOffer {
+            mime_index: 0,
+            operation: DndOperation::Copy,
+            final_drop: true,
+        },
+        &mut drag,
+        &mut drop,
+    )
+    .unwrap();
+    drainer.drain();
+    let bytes = output.0.lock().unwrap().clone();
+    assert!(
+        bytes
+            .windows(finish_drop_sequence(DropFinish::Copy).len())
+            .any(|window| window == finish_drop_sequence(DropFinish::Copy).as_bytes())
+    );
+    assert!(bytes.ends_with(b"\x1b[?1003h"));
+    assert!(!drag.active);
+    assert!(drag.paths.is_empty());
+    assert!(drag.uri_list.is_empty());
+    wait_for_paste(&mut app, &destination_dir.join("report.txt"));
+    assert_eq!(
+        fs::read_to_string(destination_dir.join("report.txt")).unwrap(),
+        "payload"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
 
 #[test]
 fn opening_overlay_cancels_active_drag_immediately() {
@@ -20,7 +163,10 @@ fn opening_overlay_cancels_active_drag_immediately() {
         cancel_active_drag_for_overlay(&mut output, &mut app, &mut pending_drag_out)
             .expect("overlay should cancel the active drag")
     );
-    assert_eq!(output, cancel_drag_sequence().as_bytes());
+    assert_eq!(
+        output,
+        format!("{}\x1b[?1003h", cancel_drag_sequence()).as_bytes()
+    );
     assert!(!pending_drag_out.active);
     assert!(pending_drag_out.paths.is_empty());
     assert!(pending_drag_out.uri_list.is_empty());

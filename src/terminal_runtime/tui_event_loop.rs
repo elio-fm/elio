@@ -768,6 +768,12 @@ fn run_app(
             // A terminal task (e.g. nvim from Open With, or zoxide) needs the real terminal.
             // Suspend the TUI, run the task blocking, then restore.
             if let Some(task) = app.pending_terminal_task.take() {
+                #[cfg(unix)]
+                kitty_dnd::cancel_active_drag(
+                    terminal.backend_mut(),
+                    &mut app,
+                    &mut pending_drag_out,
+                )?;
                 let zoxide_result = match task {
                     PendingTerminalTask::Command { program, args } => {
                         let cwd = app.file_browser.cwd.clone();
