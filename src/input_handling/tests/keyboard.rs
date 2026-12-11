@@ -3192,3 +3192,73 @@ fn shift_j_k_scroll_text_preview_vertically() {
 
     fs::remove_dir_all(root).expect("failed to remove temp root");
 }
+
+#[test]
+fn status_message_is_dismissed_by_the_next_user_interaction() {
+    let root = temp_path("status-dismiss");
+    fs::create_dir_all(&root).expect("failed to create temp root");
+    fs::write(root.join("a.txt"), "a").expect("failed to write fixture");
+    fs::write(root.join("b.txt"), "b").expect("failed to write fixture");
+
+    let mut app = App::new_at(root.clone()).expect("failed to create app");
+
+    // A message set outside input handling (e.g. a finished background job)
+    // survives events that carry no user intent.
+    app.set_status_message("Copied 1 item");
+    let mut release = KeyEvent::from(KeyCode::Char('j'));
+    release.kind = KeyEventKind::Release;
+    app.handle_event(Event::Key(release)).expect("release");
+    app.handle_event(Event::Resize(80, 24)).expect("resize");
+    app.handle_event(Event::FocusGained).expect("focus");
+    assert_eq!(app.status_message(), "Copied 1 item");
+
+    // Plain navigation acknowledges the message.
+    app.handle_event(Event::Key(KeyEvent::from(KeyCode::Char('j'))))
+        .expect("j should move down");
+    assert_eq!(app.status_message(), "");
+
+    // A key that sets its own message keeps it.
+    app.handle_event(Event::Key(KeyEvent::from(KeyCode::Char('V'))))
+        .expect("V should hide preview");
+    assert_eq!(app.status_message(), "Preview hidden");
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[test]
+fn status_acknowledging_events_exclude_passive_input() {
+    use crate::input_handling::keyboard::event_acknowledges_status;
+    use crossterm::event::{ModifierKeyCode, MouseButton, MouseEvent, MouseEventKind};
+
+    let mouse = |kind| {
+        Event::Mouse(MouseEvent {
+            kind,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    assert!(event_acknowledges_status(&mouse(MouseEventKind::Down(
+        MouseButton::Left
+    ))));
+    assert!(!event_acknowledges_status(&mouse(
+        MouseEventKind::ScrollDown
+    )));
+    assert!(!event_acknowledges_status(&mouse(MouseEventKind::ScrollUp)));
+    assert!(!event_acknowledges_status(&mouse(MouseEventKind::Moved)));
+    assert!(!event_acknowledges_status(&mouse(MouseEventKind::Up(
+        MouseButton::Left
+    ))));
+    assert!(!event_acknowledges_status(&mouse(MouseEventKind::Drag(
+        MouseButton::Left
+    ))));
+
+    let mut repeat = KeyEvent::from(KeyCode::Down);
+    repeat.kind = KeyEventKind::Repeat;
+    assert!(event_acknowledges_status(&Event::Key(repeat)));
+    assert!(!event_acknowledges_status(&Event::Key(KeyEvent::from(
+        KeyCode::Modifier(ModifierKeyCode::LeftShift)
+    ))));
+    assert!(event_acknowledges_status(&Event::Paste("x".into())));
+    assert!(!event_acknowledges_status(&Event::FocusLost));
+}

@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Made bulk action overlays and bulk rename in the editor follow the file browser's active sort order when opened.
 - Changed relative modification dates older than two years to use years instead of months.
 - Reduced the default Places pane width from 20 to 18 columns and tightened the gap between icons and labels to one cell.
+- Status bar messages shown after an action finishes (for example "Copied 1 item") now clear on the next key press, click, or paste instead of staying until the directory changes. ([#416])
 
 ### Fixed
 
@@ -457,6 +458,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.0.1]: https://github.com/elio-fm/elio/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/elio-fm/elio/releases/tag/v1.0.0
 [#421]: https://github.com/elio-fm/elio/pull/421
+[#416]: https://github.com/elio-fm/elio/issues/416
 [#420]: https://github.com/elio-fm/elio/discussions/420
 [#410]: https://github.com/elio-fm/elio/issues/410
 [#404]: https://github.com/elio-fm/elio/issues/404
