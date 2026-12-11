@@ -424,6 +424,69 @@ impl App {
         Ok(())
     }
 
+    fn handle_item_details_key(&mut self, key: KeyEvent) -> Result<()> {
+        use crate::config::Action;
+
+        let key_bindings = crate::config::key_bindings();
+        let action = key_bindings.action_for_key_in_context(key, self.key_context());
+        if key_bindings.matches_cancel_key(key) || action == Some(Action::ToggleItemDetails) {
+            self.overlays.item_details = None;
+            return Ok(());
+        }
+
+        let duplicates_open = self.duplicates_is_open();
+        if let Some(action @ (Action::NavUp | Action::NavDown | Action::NavLeft | Action::NavRight)) =
+            action
+            && !duplicates_open
+        {
+            self.cancel_scrollbar_drag();
+            if self.should_debounce_navigation_key(key) {
+                return Ok(());
+            }
+            let policy = fullscreen_preview_action_policy(self, action);
+            self.dispatch_action(action)?;
+            if policy == FullscreenPreviewActionPolicy::DispatchThenExit {
+                self.overlays.item_details = None;
+            } else if self.selected_entry().map(|entry| &entry.path)
+                != self
+                    .overlays
+                    .item_details
+                    .as_ref()
+                    .map(|details| &details.entry.path)
+            {
+                self.show_focused_item_details();
+            }
+            return Ok(());
+        }
+
+        let page_step = self
+            .input
+            .screen_regions
+            .item_details_rows_visible
+            .saturating_sub(2)
+            .max(1) as isize;
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') if duplicates_open => self.scroll_item_details_by(-1),
+            KeyCode::Down | KeyCode::Char('j') if duplicates_open => self.scroll_item_details_by(1),
+            KeyCode::PageUp => self.scroll_item_details_by(-page_step),
+            KeyCode::PageDown => self.scroll_item_details_by(page_step),
+            KeyCode::Home => self.overlays.item_details_scroll = 0,
+            KeyCode::End => {
+                self.overlays.item_details_scroll =
+                    self.input.screen_regions.item_details_scroll_max;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn show_focused_item_details(&mut self) {
+        self.overlays.item_details = self
+            .selected_entry()
+            .map(|entry| self.build_item_details(entry));
+        self.overlays.item_details_scroll = 0;
+    }
+
     fn handle_key(&mut self, key: KeyEvent) -> Result<()> {
         // The kitty keyboard protocol (enabled when the terminal supports it) emits
         // Press, Repeat, and Release events. Ignore Release so each keystroke is only
@@ -433,39 +496,7 @@ impl App {
         }
 
         if self.overlays.item_details.is_some() {
-            if crate::config::key_bindings().matches_cancel_key(key)
-                || crate::config::key_bindings().action_for_key_in_context(key, self.key_context())
-                    == Some(crate::config::Action::ToggleItemDetails)
-            {
-                self.overlays.item_details = None;
-            } else {
-                match key.code {
-                    KeyCode::Up | KeyCode::Char('k') => self.scroll_item_details_by(-1),
-                    KeyCode::Down | KeyCode::Char('j') => self.scroll_item_details_by(1),
-                    KeyCode::PageUp => self.scroll_item_details_by(
-                        -(self
-                            .input
-                            .screen_regions
-                            .item_details_rows_visible
-                            .saturating_sub(2)
-                            .max(1) as isize),
-                    ),
-                    KeyCode::PageDown => self.scroll_item_details_by(
-                        self.input
-                            .screen_regions
-                            .item_details_rows_visible
-                            .saturating_sub(2)
-                            .max(1) as isize,
-                    ),
-                    KeyCode::Home => self.overlays.item_details_scroll = 0,
-                    KeyCode::End => {
-                        self.overlays.item_details_scroll =
-                            self.input.screen_regions.item_details_scroll_max
-                    }
-                    _ => {}
-                }
-            }
-            return Ok(());
+            return self.handle_item_details_key(key);
         }
 
         if self.text_input_is_open() && crate::config::key_bindings().matches_paste_item_key(key) {
@@ -766,14 +797,7 @@ impl App {
             Action::ToggleView => self.toggle_view_mode(),
             Action::TogglePreview => self.toggle_preview_pane(),
             Action::FullscreenPreview => self.toggle_fullscreen_preview(),
-            Action::ToggleItemDetails => {
-                let details = self
-                    .selected_entry()
-                    .cloned()
-                    .map(|entry| self.build_item_details(&entry));
-                self.overlays.item_details = details;
-                self.overlays.item_details_scroll = 0;
-            }
+            Action::ToggleItemDetails => self.show_focused_item_details(),
             Action::ToggleHidden => self.toggle_hidden_files()?,
             Action::NavLeft => {
                 if self.file_browser.view_mode == ViewMode::Grid {

@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Changed relative modification dates older than two years to use years instead of months.
 - Reduced the default Places pane width from 20 to 18 columns and tightened the gap between icons and labels to one cell.
 - Status bar messages shown after an action finishes (for example "Copied 1 item") now clear on the next key press, click, or paste instead of staying until the directory changes. ([#416])
+- Item Details stays open and follows the focused item as you navigate within the current directory in list or grid view.
 
 ### Fixed
 
