@@ -18,6 +18,14 @@ impl App {
         ))]
         self.invalidate_pending_system_clipboard_text_read(&event);
 
+        // A status message stays visible until the user interacts again, so the
+        // result of a long-running operation is still on screen when they come
+        // back to the terminal. Clearing happens before dispatch, so a message
+        // set by this very event is kept.
+        if event_acknowledges_status(&event) {
+            self.status.clear();
+        }
+
         let result = match event {
             Event::Key(key) => self.handle_key(crate::config::normalize_caps_lock_character(key)),
             Event::Mouse(mouse) => self.handle_mouse(mouse),
@@ -1149,4 +1157,26 @@ fn is_help_shortcut(key: KeyEvent) -> bool {
 
     matches!(key.code, KeyCode::Char('?'))
         || matches!(key.code, KeyCode::Char('/')) && key.modifiers.contains(KeyModifiers::SHIFT)
+}
+
+/// Whether `event` is a deliberate user interaction that dismisses the current
+/// status message: a key press (or repeat), a paste, or a mouse click.
+///
+/// Excluded on purpose:
+/// - key releases: the kitty protocol sends one right after the press that may
+///   have set the message;
+/// - bare modifier presses: no intent on their own;
+/// - mouse motion, drags and button releases: no intent / part of the click;
+/// - scrolling: most compositors (and Windows) deliver wheel events to the
+///   window under the pointer even when it is unfocused, so scrolling past the
+///   terminal does not mean the user has read the message.
+pub(super) fn event_acknowledges_status(event: &Event) -> bool {
+    match event {
+        Event::Key(key) => {
+            key.kind != KeyEventKind::Release && !matches!(key.code, KeyCode::Modifier(_))
+        }
+        Event::Mouse(mouse) => matches!(mouse.kind, MouseEventKind::Down(_)),
+        Event::Paste(_) => true,
+        Event::Resize(_, _) | Event::FocusGained | Event::FocusLost => false,
+    }
 }
