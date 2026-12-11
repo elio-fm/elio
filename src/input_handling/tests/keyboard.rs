@@ -111,41 +111,190 @@ fn item_details_bindings_toggle_the_overlay_and_escape_closes_it() {
 }
 
 #[test]
-fn item_details_keyboard_scroll_clamps_at_both_ends() {
+fn item_details_page_keys_and_mouse_wheel_scroll_without_moving_focus() {
     let root = temp_path("item-details-scroll");
     fs::write(root.join("notes.txt"), "details").expect("failed to write item");
+    fs::write(root.join("other.txt"), "other").expect("failed to write other item");
     let mut app = App::new_at(root.clone()).expect("failed to create app");
     wait_for_directory_load(&mut app);
     app.handle_event(Event::Key(KeyEvent::from(KeyCode::Char('i'))))
         .expect("i should open item details");
     app.set_screen_regions(ScreenRegions {
+        item_details_panel: Some(Rect::new(0, 0, 20, 10)),
         item_details_scroll_max: 12,
         item_details_rows_visible: 6,
         ..ScreenRegions::default()
     });
 
-    for key in [
-        KeyCode::Char('j'),
-        KeyCode::Down,
-        KeyCode::PageDown,
-        KeyCode::End,
+    for (key, scroll) in [
+        (KeyCode::PageUp, 0),
+        (KeyCode::PageDown, 4),
+        (KeyCode::End, 12),
+        (KeyCode::PageDown, 12),
+        (KeyCode::PageUp, 8),
+        (KeyCode::Home, 0),
     ] {
-        app.handle_event(Event::Key(KeyEvent::from(key)))
-            .expect("downward item-details navigation should work");
+        app.handle_event(Event::Key(KeyEvent::from(key))).unwrap();
+        assert_eq!(app.overlays.item_details_scroll, scroll, "{key:?}");
+        assert_eq!(app.file_browser.selected, 0);
     }
-    assert_eq!(app.overlays.item_details_scroll, 12);
 
-    for key in [
-        KeyCode::Char('k'),
-        KeyCode::Up,
-        KeyCode::PageUp,
-        KeyCode::Home,
+    for (kind, scroll) in [
+        (MouseEventKind::ScrollDown, 2),
+        (MouseEventKind::ScrollUp, 0),
     ] {
-        app.handle_event(Event::Key(KeyEvent::from(key)))
-            .expect("upward item-details navigation should work");
+        app.handle_event(Event::Mouse(MouseEvent {
+            kind,
+            column: 1,
+            row: 1,
+            modifiers: KeyModifiers::NONE,
+        }))
+        .unwrap();
+        assert_eq!(app.overlays.item_details_scroll, scroll);
+        assert_eq!(app.file_browser.selected, 0);
     }
-    assert_eq!(app.overlays.item_details_scroll, 0);
+    assert!(app.overlays.item_details.is_some());
 
+    cleanup_app_temp_root(app, root);
+}
+
+#[test]
+fn item_details_follows_directional_focus_in_list_and_grid() {
+    let root = temp_path("item-details-focus");
+    let names = ["a.txt", "b.txt", "c.txt", "d.txt"];
+    for (index, name) in names.iter().enumerate() {
+        fs::write(root.join(name), "x".repeat(index + 1)).expect("failed to write item");
+    }
+    let mut app = App::new_at(root.clone()).expect("failed to create app");
+    wait_for_directory_load(&mut app);
+
+    for (view, cols, moves) in [
+        (
+            ViewMode::List,
+            1,
+            &[(KeyCode::Char('j'), 1), (KeyCode::Up, 0)][..],
+        ),
+        (
+            ViewMode::Grid,
+            2,
+            &[
+                (KeyCode::Down, 2),
+                (KeyCode::Char('l'), 3),
+                (KeyCode::Char('k'), 1),
+                (KeyCode::Left, 0),
+            ][..],
+        ),
+    ] {
+        app.file_browser.view_mode = view;
+        app.set_screen_regions(ScreenRegions {
+            metrics: ViewMetrics {
+                cols,
+                rows_visible: 2,
+            },
+            ..ScreenRegions::default()
+        });
+        app.handle_event(Event::Key(KeyCode::Char('i').into()))
+            .unwrap();
+
+        app.overlays.item_details_scroll = 5;
+        app.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Down,
+            KeyModifiers::SHIFT,
+        )))
+        .unwrap();
+        assert_eq!(app.file_browser.selected, 0);
+        assert_eq!(app.overlays.item_details_scroll, 5);
+
+        app.handle_event(Event::Key(KeyCode::Up.into())).unwrap();
+        assert_eq!(app.file_browser.selected, 0);
+        assert_eq!(app.overlays.item_details_scroll, 5);
+
+        for &(key, index) in moves {
+            app.overlays.item_details_scroll = 5;
+            app.handle_event(Event::Key(key.into())).unwrap();
+            assert_eq!(app.file_browser.selected, index, "{view:?} {key:?}");
+            let details = app
+                .overlays
+                .item_details
+                .as_ref()
+                .expect("details stay open");
+            assert_eq!(details.entry.path, root.join(names[index]));
+            assert_eq!(details.entry.size, (index + 1) as u64);
+            assert_eq!(app.overlays.item_details_scroll, 0);
+        }
+
+        let close = if view == ViewMode::List {
+            KeyCode::Esc
+        } else {
+            KeyCode::Char('i')
+        };
+        app.handle_event(Event::Key(close.into())).unwrap();
+        assert!(app.overlays.item_details.is_none());
+    }
+    cleanup_app_temp_root(app, root);
+}
+
+#[test]
+fn item_details_list_directory_navigation_dispatches_and_closes() {
+    let root = temp_path("item-details-directory-navigation");
+    let folder = root.join("folder");
+    fs::create_dir(&folder).expect("failed to create folder");
+    fs::write(folder.join("note.txt"), "note").expect("failed to write item");
+    let mut app = App::new_at(root.clone()).expect("failed to create app");
+    wait_for_directory_load(&mut app);
+    app.file_browser.view_mode = ViewMode::List;
+
+    for (key, target) in [(KeyCode::Right, &folder), (KeyCode::Char('h'), &root)] {
+        app.handle_event(Event::Key(KeyCode::Char('i').into()))
+            .unwrap();
+        assert!(app.overlays.item_details.is_some());
+        app.handle_event(Event::Key(key.into())).unwrap();
+        wait_for_directory_load(&mut app);
+        assert_eq!(&app.file_browser.cwd, target);
+        assert!(app.overlays.item_details.is_none());
+    }
+    assert_eq!(app.selected_entry().unwrap().path, folder);
+    cleanup_app_temp_root(app, root);
+}
+
+#[test]
+fn item_details_navigation_drops_the_old_icon_and_marks_its_placement_stale() {
+    use crate::terminal_images::ImageProtocol;
+
+    let root = temp_path("item-details-icon-navigation");
+    for name in ["a.txt", "b.txt"] {
+        fs::write(root.join(name), name).expect("failed to write item");
+    }
+    let mut app = App::new_at(root.clone()).expect("failed to create app");
+    wait_for_directory_load(&mut app);
+    app.file_browser.view_mode = ViewMode::List;
+    app.handle_event(Event::Key(KeyCode::Char('i').into()))
+        .unwrap();
+
+    app.preview.terminal_images.protocol = ImageProtocol::KittyGraphics;
+    let icon_dir = temp_path("item-details-icon-fixture");
+    let icon_path = icon_dir.join("icon.png");
+    let area = Rect::new(4, 3, 4, 3);
+    // Use a fixture so the test does not depend on the terminal's icon font.
+    fs::write(&icon_path, []).expect("failed to write icon fixture");
+    let details = app.overlays.item_details.as_mut().unwrap();
+    if let Some(generated) = details.icon_png_path.replace(icon_path.clone()) {
+        fs::remove_file(generated).expect("failed to remove generated icon");
+    }
+    app.overlays.item_details_icon_displayed = Some((area, icon_path.clone(), Some(42)));
+    app.set_screen_regions(ScreenRegions {
+        item_details_icon_area: Some(area),
+        ..ScreenRegions::default()
+    });
+    assert_eq!(app.stale_item_details_icon_area(), None);
+
+    app.handle_event(Event::Key(KeyCode::Down.into())).unwrap();
+    assert!(!icon_path.exists());
+    assert_eq!(app.stale_item_details_icon_area(), Some(area));
+    let clear = app.clear_stale_item_details_icon().unwrap();
+    assert!(String::from_utf8_lossy(&clear).contains("i=42"));
+    assert!(app.overlays.item_details_icon_displayed.is_none());
+    fs::remove_dir(icon_dir).expect("failed to remove icon fixture directory");
     cleanup_app_temp_root(app, root);
 }
 
