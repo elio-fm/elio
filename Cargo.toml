@@ -57,6 +57,9 @@ sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes2
 [build-dependencies]
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "yaml-load", "regex-fancy"] }
 
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.3"
+
 [profile.release]
 strip = true
 lto = "thin"

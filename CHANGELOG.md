@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed HEIC image previews displaying with incorrect orientation. ([#403])
 - Fixed `layout.panes.preview = 0` still generating previews in the background. ([#420])
 - Reduced memory consumption through more efficient font rendering.
+- Reduced idle CPU use and mouse-input overhead for Kitty drag and drop. ([#426])
 
 ## [1.15.0] - 2026-11-02
 
@@ -457,9 +458,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.1.0]: https://github.com/elio-fm/elio/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/elio-fm/elio/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/elio-fm/elio/releases/tag/v1.0.0
+[#426]: https://github.com/elio-fm/elio/issues/426
 [#421]: https://github.com/elio-fm/elio/pull/421
-[#416]: https://github.com/elio-fm/elio/issues/416
 [#420]: https://github.com/elio-fm/elio/discussions/420
+[#416]: https://github.com/elio-fm/elio/issues/416
 [#410]: https://github.com/elio-fm/elio/issues/410
 [#404]: https://github.com/elio-fm/elio/issues/404
 [#403]: https://github.com/elio-fm/elio/issues/403

@@ -62,6 +62,31 @@ pub(in crate::terminal_runtime) fn handle_event(
     pending_drag_out: &mut PendingDragOut,
     pending_drop_in: &mut PendingDropIn,
 ) -> Result<()> {
+    let was_active = pending_drag_out.active;
+    let result = handle_event_inner(terminal, app, event, pending_drag_out, pending_drop_in);
+    if was_active != pending_drag_out.active {
+        set_hover_tracking(terminal.backend_mut(), !pending_drag_out.active)?;
+    }
+    result
+}
+
+fn set_hover_tracking<W: Write>(writer: &mut W, enabled: bool) -> Result<()> {
+    writer.write_all(if enabled {
+        b"\x1b[?1003h"
+    } else {
+        b"\x1b[?1003l"
+    })?;
+    writer.flush()?;
+    Ok(())
+}
+
+fn handle_event_inner(
+    terminal: &mut AppTerminal,
+    app: &mut App,
+    event: KittyDndEvent,
+    pending_drag_out: &mut PendingDragOut,
+    pending_drop_in: &mut PendingDropIn,
+) -> Result<()> {
     if app.blocks_file_drag_and_drop()
         && reject_event_while_overlay_open(
             terminal,
@@ -226,11 +251,22 @@ pub(in crate::terminal_runtime) fn cancel_active_drag_for_overlay<W: Write>(
         return Ok(false);
     }
 
-    pending_drag_out.reset();
-    app.clear_drag_state();
-    writer.write_all(cancel_drag_sequence().as_bytes())?;
-    writer.flush()?;
+    cancel_active_drag(writer, app, pending_drag_out)?;
     Ok(true)
+}
+
+pub(in crate::terminal_runtime) fn cancel_active_drag<W: Write>(
+    writer: &mut W,
+    app: &mut App,
+    pending_drag_out: &mut PendingDragOut,
+) -> Result<()> {
+    if pending_drag_out.active {
+        pending_drag_out.reset();
+        app.clear_drag_state();
+        writer.write_all(cancel_drag_sequence().as_bytes())?;
+        set_hover_tracking(writer, true)?;
+    }
+    Ok(())
 }
 
 fn reject_event_while_overlay_open(

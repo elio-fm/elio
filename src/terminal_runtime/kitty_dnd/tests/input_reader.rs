@@ -100,3 +100,63 @@ fn preserves_following_bytes_after_kitty_dnd_sequence() {
     );
     assert_eq!(buffer, b"\x1b]72;t=e:x=4:y=1\x1b\\");
 }
+
+#[test]
+fn chunked_input_preserves_adjacent_events_and_split_sequences() {
+    use crossterm::event::{KeyCode, KeyEvent};
+    let (sender, receiver) = mpsc::channel();
+    let mut parser = EventParser::default();
+    let mut buffer = Vec::new();
+    feed_chunk(&mut parser, &mut buffer, &sender, b"a\x1b]72;t=o:x=1:");
+    feed_chunk(
+        &mut parser,
+        &mut buffer,
+        &sender,
+        b"y=2\x1b\\b\x1b[200~hello\x1b[201~c",
+    );
+    assert_eq!(
+        receiver.try_recv().unwrap().unwrap(),
+        InputEvent::Terminal(Event::Key(KeyEvent::from(KeyCode::Char('a'))))
+    );
+    assert_eq!(
+        receiver.try_recv().unwrap().unwrap(),
+        InputEvent::KittyDnd(KittyDndEvent::DragOffer { x: 1, y: 2 })
+    );
+    assert_eq!(
+        receiver.try_recv().unwrap().unwrap(),
+        InputEvent::Terminal(Event::Key(KeyEvent::from(KeyCode::Char('b'))))
+    );
+    assert_eq!(
+        receiver.try_recv().unwrap().unwrap(),
+        InputEvent::Terminal(Event::Paste("hello".into()))
+    );
+    assert_eq!(
+        receiver.try_recv().unwrap().unwrap(),
+        InputEvent::Terminal(Event::Key(KeyEvent::from(KeyCode::Char('c'))))
+    );
+    assert!(buffer.is_empty());
+}
+
+#[test]
+fn escape_is_delayed_but_alt_key_is_not_split() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let (sender, receiver) = mpsc::channel();
+    let mut parser = EventParser::default();
+    let mut buffer = Vec::new();
+    feed_chunk(&mut parser, &mut buffer, &sender, b"\x1b");
+    assert!(receiver.try_recv().is_err());
+    feed_chunk(&mut parser, &mut buffer, &sender, b"x");
+    assert_eq!(
+        receiver.try_recv().unwrap().unwrap(),
+        InputEvent::Terminal(Event::Key(KeyEvent::new(
+            KeyCode::Char('x'),
+            KeyModifiers::ALT
+        )))
+    );
+    feed_chunk(&mut parser, &mut buffer, &sender, b"\x1b");
+    parse_buffer(&mut parser, &mut buffer, &sender, false);
+    assert_eq!(
+        receiver.try_recv().unwrap().unwrap(),
+        InputEvent::Terminal(Event::Key(KeyEvent::from(KeyCode::Esc)))
+    );
+}
