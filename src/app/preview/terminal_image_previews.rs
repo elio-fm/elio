@@ -51,6 +51,8 @@ impl App {
         }
         self.refresh_sixel_transport();
         self.preview.pdf.pdf_tools_available = terminal_images::pdf_preview_tools_available();
+        self.preview.pdf.office_tools_available =
+            crate::preview::documents::office_pdf::office_preview_tools_available();
         self.refresh_terminal_image_window_size();
         terminal_images::preview_log(format_args!(
             "  window={:?}",

@@ -50,6 +50,7 @@ pub(super) fn build_pdf_overlay_test_app(label: &str) -> (App, PathBuf) {
         modified: None,
         current_page: 1,
         total_pages: None,
+        source: None,
     });
     app.input.screen_regions.preview_content_area = Some(Rect {
         x: 2,

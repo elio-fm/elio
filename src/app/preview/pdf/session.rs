@@ -7,6 +7,7 @@ use crate::background_jobs::job_requests as jobs;
 use crate::background_jobs::job_results as background_job_results;
 use crate::file_classification::{self, DocumentFormat};
 use crate::filesystem::Entry;
+use crate::preview::documents::office_pdf;
 use crate::terminal_images::read_png_dimensions;
 use std::time::{Duration, Instant};
 
@@ -158,36 +159,32 @@ impl App {
             return;
         }
 
-        let Some(entry) = self.selected_entry() else {
+        let Some((document, source)) = self
+            .selected_entry()
+            .cloned()
+            .and_then(|entry| self.pdf_session_target(&entry))
+        else {
             self.preview.pdf.session = None;
             self.preview.pdf.activation_ready_at = None;
             self.clear_pending_pdf_work();
             self.clear_pdf_page_status();
             return;
         };
-        if !is_pdf_entry(entry) {
-            self.preview.pdf.session = None;
-            self.preview.pdf.activation_ready_at = None;
-            self.clear_pending_pdf_work();
-            self.clear_pdf_page_status();
-            return;
-        }
 
         let should_keep_session = self.preview.pdf.session.as_ref().is_some_and(|session| {
-            session.path == entry.path
-                && session.size == entry.size
-                && session.modified == entry.modified
+            PdfDocumentKey::from_session(session) == document && session.source == source
         });
         if should_keep_session {
             return;
         }
 
         self.preview.pdf.session = Some(PdfSession {
-            path: entry.path.clone(),
-            size: entry.size,
-            modified: entry.modified,
+            total_pages: self.cached_pdf_total_pages(&document),
+            path: document.path,
+            size: document.size,
+            modified: document.modified,
             current_page: PDF_PAGE_MIN,
-            total_pages: self.cached_pdf_total_pages(entry),
+            source,
         });
         self.preview.pdf.last_navigation_direction = 0;
         self.preview.pdf.activation_ready_at =
@@ -354,12 +351,93 @@ impl App {
         }
     }
 
-    fn cached_pdf_total_pages(&self, entry: &Entry) -> Option<usize> {
-        self.preview
-            .pdf
-            .document_page_counts
-            .get(&PdfDocumentKey::from_entry(entry))
-            .copied()
+    fn cached_pdf_total_pages(&self, document: &PdfDocumentKey) -> Option<usize> {
+        self.preview.pdf.document_page_counts.get(document).copied()
+    }
+
+    /// The PDF to page through for `entry` and, for an office
+    /// document, the entry it was converted from. An office document whose
+    /// PDF is not ready yet queues the conversion and keeps the built-in
+    /// preview until then; failed conversions keep it for good.
+    fn pdf_session_target(
+        &self,
+        entry: &Entry,
+    ) -> Option<(PdfDocumentKey, Option<PdfDocumentKey>)> {
+        if is_pdf_entry(entry) {
+            return Some((PdfDocumentKey::from_entry(entry), None));
+        }
+        if !self.preview.pdf.office_tools_available
+            || entry.is_dir()
+            || !office_pdf::is_office_document(&entry.path)
+        {
+            return None;
+        }
+        let source = PdfDocumentKey::from_entry(entry);
+        if let Some(converted) = self.preview.pdf.office_pdfs.get(&source) {
+            return Some((converted.clone(), Some(source)));
+        }
+        if !self.preview.pdf.failed_office_conversions.contains(&source) {
+            self.job_scheduler
+                .submit_office_pdf(jobs::OfficePdfRequest {
+                    path: source.path,
+                    size: source.size,
+                    modified: source.modified,
+                });
+        }
+        None
+    }
+
+    /// Stores a finished office conversion and switches the
+    /// preview over when that document is still selected.
+    pub(crate) fn apply_office_pdf_build(
+        &mut self,
+        build: background_job_results::OfficePdfBuild,
+    ) -> bool {
+        let source = PdfDocumentKey {
+            path: build.path,
+            size: build.size,
+            modified: build.modified,
+        };
+        let converted = build.result.ok().and_then(|pdf| {
+            let metadata = std::fs::metadata(&pdf).ok()?;
+            Some(PdfDocumentKey {
+                path: pdf,
+                size: metadata.len(),
+                modified: metadata.modified().ok(),
+            })
+        });
+        match converted {
+            Some(converted) => {
+                self.preview
+                    .pdf
+                    .office_pdfs
+                    .insert(source.clone(), converted);
+            }
+            None => {
+                self.preview
+                    .pdf
+                    .failed_office_conversions
+                    .insert(source.clone());
+                return false;
+            }
+        }
+
+        let still_selected = self
+            .selected_entry()
+            .is_some_and(|entry| PdfDocumentKey::from_entry(entry) == source);
+        if still_selected {
+            self.refresh_preview();
+        }
+        still_selected
+    }
+
+    /// Whether the PDF session shows `entry` (directly or as a
+    /// converted office document).
+    pub(super) fn pdf_session_shows(&self, entry: &Entry) -> bool {
+        is_pdf_entry(entry)
+            || self.preview.pdf.session.as_ref().is_some_and(|session| {
+                session.source.as_ref() == Some(&PdfDocumentKey::from_entry(entry))
+            })
     }
 
     pub(super) fn pdf_selection_activation_ready(&self) -> bool {
@@ -370,7 +448,7 @@ impl App {
     }
 
     pub(crate) fn should_defer_pdf_document_preview(&self, entry: &Entry) -> bool {
-        is_pdf_entry(entry) && self.preview_prefers_pdf_surface()
+        self.pdf_session_shows(entry) && self.preview_prefers_pdf_surface()
     }
 
     pub(super) fn clear_pending_pdf_work(&mut self) {

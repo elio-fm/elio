@@ -144,6 +144,14 @@ pub(crate) struct PdfProbeRequest {
     pub(crate) page: usize,
 }
 
+/// Converts an office document to a cached PDF.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct OfficePdfRequest {
+    pub(crate) path: PathBuf,
+    pub(crate) size: u64,
+    pub(crate) modified: Option<SystemTime>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct PdfRenderRequest {
     pub(crate) path: PathBuf,

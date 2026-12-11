@@ -139,6 +139,7 @@ https://elio-fm.github.io/docs/previews/
 elio works out of the box. Optional tools unlock richer previews:
 
 - `poppler` for PDFs
+- LibreOffice (`soffice`, with `poppler`) for rendered office documents
 - `ffmpeg` / `ffprobe` for media metadata and thumbnails
 - `resvg` for SVG previews
 - 7-Zip for more archive types, comic archives, and RAR support

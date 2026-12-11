@@ -15,6 +15,7 @@ fn pdf_preview_page_navigation_clamps_to_document_bounds() {
         modified: None,
         current_page: 2,
         total_pages: Some(3),
+        source: None,
     });
 
     assert!(app.step_pdf_page(1));
@@ -700,4 +701,101 @@ fn sync_pdf_preview_selection_clears_stale_pdf_page_status() {
     app.sync_pdf_preview_selection();
 
     assert!(app.status.is_empty());
+}
+
+/// Office documents with a selected `report.docx` and a fake
+/// converted PDF that lives outside the browsed folder.
+fn build_selected_office_app(label: &str) -> (App, PathBuf, PathBuf) {
+    let root = temp_root(label);
+    fs::create_dir_all(&root).expect("failed to create temp root");
+    fs::write(root.join("report.docx"), b"PK").expect("failed to write docx placeholder");
+    let converted = temp_root(&format!("{label}-converted")).with_extension("pdf");
+    fs::write(&converted, b"%PDF-1.7\n").expect("failed to write pdf placeholder");
+
+    let mut app = App::new_at(root.clone()).expect("app should initialize");
+    configure_terminal_image_support(&mut app);
+    app.preview.pdf.pdf_tools_available = true;
+    app.preview.pdf.office_tools_available = true;
+    app.input.screen_regions.preview_content_area = Some(Rect {
+        x: 2,
+        y: 3,
+        width: 48,
+        height: 20,
+    });
+    (app, root, converted)
+}
+
+fn selected_document_key(app: &App) -> PdfDocumentKey {
+    PdfDocumentKey::from_entry(app.selected_entry().expect("an entry should be selected"))
+}
+
+#[test]
+fn finished_office_conversion_opens_a_pdf_session_for_the_selected_document() {
+    let (mut app, root, converted) = build_selected_office_app("office-converted");
+    let source = selected_document_key(&app);
+
+    let dirty = app.apply_office_pdf_build(crate::background_jobs::job_results::OfficePdfBuild {
+        path: source.path.clone(),
+        size: source.size,
+        modified: source.modified,
+        result: Ok(converted.clone()),
+    });
+
+    assert!(dirty);
+    let session = app
+        .preview
+        .pdf
+        .session
+        .as_ref()
+        .expect("session should open");
+    assert_eq!(session.path, converted);
+    assert_eq!(session.source.as_ref(), Some(&source));
+    assert!(app.pdf_session_shows(&app.selected_entry().unwrap().clone()));
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+    fs::remove_file(converted).expect("failed to remove converted pdf");
+}
+
+#[test]
+fn failed_office_conversion_keeps_the_builtin_preview() {
+    let (mut app, root, converted) = build_selected_office_app("office-failed");
+    let source = selected_document_key(&app);
+
+    let dirty = app.apply_office_pdf_build(crate::background_jobs::job_results::OfficePdfBuild {
+        path: source.path.clone(),
+        size: source.size,
+        modified: source.modified,
+        result: Err("soffice exited with 1".to_string()),
+    });
+    app.refresh_preview();
+
+    assert!(!dirty);
+    assert!(app.preview.pdf.failed_office_conversions.contains(&source));
+    assert!(app.preview.pdf.session.is_none());
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+    fs::remove_file(converted).expect("failed to remove converted pdf");
+}
+
+#[test]
+fn office_documents_keep_the_builtin_preview_without_soffice() {
+    let (mut app, root, converted) = build_selected_office_app("office-no-soffice");
+    let source = selected_document_key(&app);
+    app.preview.pdf.office_tools_available = false;
+    let metadata = fs::metadata(&converted).expect("converted pdf metadata");
+    app.preview.pdf.office_pdfs.insert(
+        source,
+        PdfDocumentKey {
+            path: converted.clone(),
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        },
+    );
+
+    app.refresh_preview();
+
+    assert!(app.preview.pdf.session.is_none());
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+    fs::remove_file(converted).expect("failed to remove converted pdf");
 }
