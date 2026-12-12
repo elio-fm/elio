@@ -1,5 +1,5 @@
 %bcond_with check
-%global fallback_version 1.15.0
+%global fallback_version 1.16.0
 %global fallback_release 1
 
 Name:           elio
@@ -53,6 +53,12 @@ desktop-file-validate packaging/linux/%{name}.desktop
 %{_datadir}/icons/hicolor/*/apps/%{name}.png
 
 %changelog
+* Sat Dec 12 2026 Miguel Regueiro <miguelpr4242@gmail.com> - 1.16.0-1
+- Add multi-tab browsing, configurable item metadata, and rebindable fuzzy finder and text shortcuts
+- Add Sixel previews in Contour and FileChooser portal support for LXTerminal and Contour
+- Preserve symlinks and directory permissions during cross-filesystem moves and fix preview handling
+- Reduce font rendering memory use and Kitty drag-and-drop input overhead
+
 * Mon Nov 02 2026 Miguel Regueiro <miguelpr4242@gmail.com> - 1.15.0-1
 - Add cross-platform file clipboard support, an item details overlay, Windows Recycle Bin support, and reversed focused-entry styling
 - Add configurable cancel and clear-selection actions, clipboard item copy and paste, and draggable scrollbars

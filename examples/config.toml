@@ -119,9 +119,9 @@
 # including background preview work and external preview helpers.
 #
 # If this table is omitted, elio keeps the built-in responsive layout:
-# - horizontal layout: Places prefers 20 cols, Files / Preview use a 54 / 46
+# - horizontal layout: Places prefers 18 cols, Files / Preview use a 54 / 46
 #   split of the remaining width
-# - tighter windows: Places can shrink to 18 cols before Preview stacks
+# - tighter windows: Places can shrink further before Preview stacks
 # - stacked layout: Files / Preview use a 54 / 46 split of the available height
 # - height-constrained windows: Preview drops out instead of stacking too early
 #

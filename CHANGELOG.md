@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-12
+
 ### Added
 
 - Added multi-tab browsing with up to 10 tabs, and configurable `new_tab`, `close_tab`, next/previous-tab, and `switch_tab_1`–`switch_tab_10` bindings. ([#268], [#360])
@@ -438,7 +440,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Trash and restore support for safer file management workflows.
 - Optional external-tool integrations such as Poppler, ffmpeg, ffprobe, resvg, and 7-Zip for richer previews and metadata.
 
-[Unreleased]: https://github.com/elio-fm/elio/compare/v1.15.0...HEAD
+[Unreleased]: https://github.com/elio-fm/elio/compare/v1.16.0...HEAD
+[1.16.0]: https://github.com/elio-fm/elio/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/elio-fm/elio/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/elio-fm/elio/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/elio-fm/elio/compare/v1.12.0...v1.13.0
