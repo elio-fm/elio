@@ -1,3 +1,4 @@
+use icu_collator::options::{AlternateHandling, CollatorOptions};
 use icu_collator::preferences::CollationNumericOrdering;
 use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
 use icu_locale_core::Locale;
@@ -30,30 +31,55 @@ impl SortMode {
     }
 }
 
-static FILE_NAME_COLLATOR: OnceLock<CollatorBorrowed<'static>> = OnceLock::new();
+static FILE_NAME_COLLATORS: OnceLock<FileNameCollators> = OnceLock::new();
 static NFC_NORMALIZER: ComposingNormalizerBorrowed<'static> = ComposingNormalizer::new_nfc();
+
+/// The two collators for one locale, both with numeric ordering.
+struct FileNameCollators {
+    /// Default options: punctuation and spaces are significant.
+    strict: CollatorBorrowed<'static>,
+    /// Punctuation and spaces are ignored unless the names are otherwise equal.
+    shifted: CollatorBorrowed<'static>,
+}
 
 /// Compares filenames using the user's system locale and numeric collation.
 ///
 /// The collator normalizes canonically equivalent Unicode forms and orders digit runs by numeric
 /// value, so `file2` sorts before `file10`.
+///
+/// Names that start with punctuation (`.config`, `_build`) sort before the others. Inside a name,
+/// punctuation and spaces only break ties, so `linux-cheat-sheet` sorts before `Linux_parancsok`
+/// (`c` before `p`) instead of being decided by `-` versus `_`.
 pub(crate) fn natural_cmp(left: &str, right: &str) -> Ordering {
-    natural_cmp_with_collator(file_name_collator(), left, right)
+    natural_cmp_with_collators(file_name_collators(), left, right)
 }
 
-fn natural_cmp_with_collator(
-    collator: &CollatorBorrowed<'static>,
-    left: &str,
-    right: &str,
-) -> Ordering {
-    let order = collator.compare(left, right);
-    if order.is_eq() {
-        let left_normalized = NFC_NORMALIZER.normalize(left);
-        let right_normalized = NFC_NORMALIZER.normalize(right);
-        numeric_padding_cmp(left_normalized.as_ref(), right_normalized.as_ref())
-    } else {
-        order
-    }
+fn natural_cmp_with_collators(collators: &FileNameCollators, left: &str, right: &str) -> Ordering {
+    let (left_lead, left_rest) = split_leading_punctuation(left);
+    let (right_lead, right_rest) = split_leading_punctuation(right);
+    let order = match (left_lead.is_empty(), right_lead.is_empty()) {
+        (false, true) => return Ordering::Less,
+        (true, false) => return Ordering::Greater,
+        _ => collators.strict.compare(left_lead, right_lead),
+    };
+
+    order
+        .then_with(|| collators.shifted.compare(left_rest, right_rest))
+        .then_with(|| collators.strict.compare(left, right))
+        .then_with(|| {
+            let left_normalized = NFC_NORMALIZER.normalize(left);
+            let right_normalized = NFC_NORMALIZER.normalize(right);
+            numeric_padding_cmp(left_normalized.as_ref(), right_normalized.as_ref())
+        })
+}
+
+/// Splits `name` into its leading run of punctuation, spaces and symbols, and the rest.
+fn split_leading_punctuation(name: &str) -> (&str, &str) {
+    let split = name
+        .char_indices()
+        .find(|(_, ch)| ch.is_alphanumeric())
+        .map_or(name.len(), |(index, _)| index);
+    name.split_at(split)
 }
 
 fn numeric_padding_cmp(left: &str, right: &str) -> Ordering {
@@ -118,28 +144,37 @@ fn compare_numeric_runs(left: &str, right: &str) -> Ordering {
     }
 }
 
-fn file_name_collator() -> &'static CollatorBorrowed<'static> {
-    FILE_NAME_COLLATOR.get_or_init(|| {
+fn file_name_collators() -> &'static FileNameCollators {
+    FILE_NAME_COLLATORS.get_or_init(|| {
         let locale = sys_locale::get_locale().unwrap_or_else(|| "und".to_string());
-        collator_for_locale(&locale)
+        collators_for_locale(&locale)
     })
 }
 
-fn collator_for_locale(locale: &str) -> CollatorBorrowed<'static> {
+fn collators_for_locale(locale: &str) -> FileNameCollators {
     let locale = locale
         .parse::<Locale>()
         .unwrap_or_else(|_| "und".parse().expect("und must be a valid locale"));
-    let mut preferences = CollatorPreferences::from(locale);
+    let mut shifted_options = CollatorOptions::default();
+    shifted_options.alternate_handling = Some(AlternateHandling::Shifted);
+    FileNameCollators {
+        strict: collator_for_locale(&locale, CollatorOptions::default()),
+        shifted: collator_for_locale(&locale, shifted_options),
+    }
+}
+
+fn collator_for_locale(locale: &Locale, options: CollatorOptions) -> CollatorBorrowed<'static> {
+    let mut preferences = CollatorPreferences::from(locale.clone());
     preferences.numeric_ordering = Some(CollationNumericOrdering::True);
-    Collator::try_new(preferences, Default::default()).unwrap_or_else(|_| {
-        Collator::try_new(Default::default(), Default::default())
+    Collator::try_new(preferences, options).unwrap_or_else(|_| {
+        Collator::try_new(Default::default(), options)
             .expect("root collation data must be available")
     })
 }
 
 #[cfg(test)]
 pub(super) fn natural_cmp_for_locale(locale: &str, left: &str, right: &str) -> Ordering {
-    natural_cmp_with_collator(&collator_for_locale(locale), left, right)
+    natural_cmp_with_collators(&collators_for_locale(locale), left, right)
 }
 
 #[cfg(test)]

@@ -76,3 +76,62 @@ fn hungarian_collation_compares_full_words() {
         ]
     );
 }
+
+fn sorted_for_locale<'a>(locale: &str, names: &[&'a str]) -> Vec<&'a str> {
+    let mut names = names.to_vec();
+    names.sort_by(|left, right| natural_cmp_for_locale(locale, left, right));
+    names
+}
+
+#[test]
+fn separators_inside_names_only_break_ties() {
+    assert_eq!(
+        sorted_for_locale(
+            "en-US",
+            &[
+                "Linux_parancsok.rtf",
+                "linux-cheat-sheet.pdf",
+                "Linux_parancsok.doc",
+                "Linux_parancsok.docx",
+            ]
+        ),
+        [
+            "linux-cheat-sheet.pdf",
+            "Linux_parancsok.doc",
+            "Linux_parancsok.docx",
+            "Linux_parancsok.rtf",
+        ]
+    );
+}
+
+#[test]
+fn names_starting_with_punctuation_stay_first() {
+    assert_eq!(
+        sorted_for_locale("en-US", &["x", "hidden", ".hidden", "_x", "a", "#notes"]),
+        ["_x", ".hidden", "#notes", "a", "hidden", "x"]
+    );
+}
+
+#[test]
+fn names_differing_only_in_separators_keep_a_stable_order() {
+    let names = ["ab", "a-b", "a b", "a_b"];
+    let sorted = sorted_for_locale("en-US", &names);
+    for permutation in [names, ["a_b", "a b", "a-b", "ab"]] {
+        assert_eq!(sorted_for_locale("en-US", &permutation), sorted);
+    }
+    for (left, right) in sorted.iter().zip(sorted.iter().skip(1)) {
+        assert_eq!(
+            natural_cmp_for_locale("en-US", left, right),
+            Ordering::Less,
+            "{left} vs {right}"
+        );
+    }
+}
+
+#[test]
+fn numeric_ordering_still_applies_after_separators() {
+    assert_eq!(
+        sorted_for_locale("en-US", &["file_10", "file-2", "file 1"]),
+        ["file 1", "file-2", "file_10"]
+    );
+}
