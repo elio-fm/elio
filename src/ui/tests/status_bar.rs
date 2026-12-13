@@ -366,10 +366,11 @@ fn summary_keeps_one_column_from_the_edge_without_adding_space_after_chips() {
 mod statusbar_metadata {
     use super::super::super::status_bar::{SummaryPart, compact_summary_parts, footer_summary};
     use super::temp_path;
+    #[cfg(unix)]
+    use crate::filesystem::{format_ls_permissions, format_owner_group};
     use crate::{
         app::App,
         config::StatusbarField::{self, *},
-        filesystem::{format_ls_permissions, format_owner_group},
     };
     use std::fs;
 
@@ -391,8 +392,6 @@ mod statusbar_metadata {
         fs::write(root.join("logo.png"), "png").unwrap();
         let app = App::new_at(root.clone()).unwrap();
         let entry = app.selected_entry().unwrap().clone();
-        let permissions = format_ls_permissions(&entry.path).unwrap();
-        let owner = format_owner_group(&entry.path).unwrap();
         let modified = crate::ui::file_browser_pane::entry_modified(&entry);
 
         assert_eq!(
@@ -400,9 +399,20 @@ mod statusbar_metadata {
             vec!["1/1", "logo.png"],
             "git is drawn separately, not as summary text"
         );
+        #[cfg(unix)]
+        {
+            let permissions = format_ls_permissions(&entry.path).unwrap();
+            let owner = format_owner_group(&entry.path).unwrap();
+            assert_eq!(
+                texts(&footer_summary(&app, &[Permissions, Owner, Modified])),
+                vec![permissions.as_str(), owner.as_str(), modified.as_str()]
+            );
+        }
+        // Permissions and owner are Unix-only; elsewhere they are skipped.
+        #[cfg(not(unix))]
         assert_eq!(
             texts(&footer_summary(&app, &[Permissions, Owner, Modified])),
-            vec![permissions.as_str(), owner.as_str(), modified.as_str()]
+            vec![modified.as_str()]
         );
         assert_eq!(
             texts(&footer_summary(&app, &[Size, Name, Position])),
