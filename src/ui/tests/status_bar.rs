@@ -216,8 +216,9 @@ fn git_branch_renders_after_position_summary() {
         .expect("status should render");
 
     let rendered = row_text(terminal.backend().buffer(), 0);
+    let label = git_label_for_width("main", false, usize::MAX).unwrap();
     assert!(
-        rendered.contains(" 1 selected   1/1  logo.png │  main"),
+        rendered.contains(&format!(" 1 selected   1/1  logo.png  {label}")),
         "status row should place git branch after position summary, got: {rendered:?}"
     );
 
@@ -244,8 +245,10 @@ fn dirty_git_branch_renders_star_suffix() {
         .expect("status should render");
 
     let rendered = row_text(terminal.backend().buffer(), 0);
+    let label = git_label_for_width("main", true, usize::MAX).unwrap();
+    assert!(label.ends_with(" *"));
     assert!(
-        rendered.contains(" 1 selected   1/1  logo.png │  main *"),
+        rendered.contains(&format!(" 1 selected   1/1  logo.png  {label}")),
         "status row should mark dirty git branches, got: {rendered:?}"
     );
 
@@ -338,4 +341,172 @@ fn paste_status_chip_shows_queued_count() {
     drop(app);
     fs::remove_dir_all(src_dir).expect("failed to remove source dir");
     fs::remove_dir_all(dst_dir).expect("failed to remove destination dir");
+}
+
+// `[ui] statusbar_metadata`.
+mod statusbar_metadata {
+    use super::super::super::status_bar::{
+        SummaryPart, compact_summary_parts, footer_summary, git_label_for_width,
+    };
+    use super::temp_path;
+    #[cfg(unix)]
+    use crate::filesystem::{format_ls_permissions, format_owner_group};
+    use crate::{
+        app::App,
+        config::StatusbarField::{self, *},
+    };
+    use std::fs;
+
+    fn texts(parts: &[SummaryPart]) -> Vec<&str> {
+        parts.iter().map(|part| part.text.as_str()).collect()
+    }
+
+    fn joined(parts: &[SummaryPart], width: usize) -> String {
+        compact_summary_parts(parts, width)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>()
+            .join("  ")
+    }
+
+    fn parts(items: &[(StatusbarField, &str)]) -> Vec<SummaryPart> {
+        items
+            .iter()
+            .map(|(field, text)| SummaryPart::new(*field, *text))
+            .collect()
+    }
+
+    #[test]
+    fn fields_follow_the_configured_order() {
+        let root = temp_path("statusbar-fields");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("logo.png"), "png").unwrap();
+        let app = App::new_at(root.clone()).unwrap();
+        let entry = app.selected_entry().unwrap().clone();
+        let modified = crate::ui::file_browser_pane::entry_modified(&entry);
+
+        assert_eq!(
+            texts(&footer_summary(&app, &[Position, Name, Git])),
+            vec!["1/1", "logo.png"],
+            "git is skipped outside a Git worktree"
+        );
+        #[cfg(unix)]
+        {
+            let permissions = format_ls_permissions(&entry.path).unwrap();
+            let owner = format_owner_group(&entry.path).unwrap();
+            assert_eq!(
+                texts(&footer_summary(&app, &[Permissions, Owner, Modified])),
+                vec![permissions.as_str(), owner.as_str(), modified.as_str()]
+            );
+        }
+        // Permissions and owner are Unix-only; elsewhere they are skipped.
+        #[cfg(not(unix))]
+        assert_eq!(
+            texts(&footer_summary(&app, &[Permissions, Owner, Modified])),
+            vec![modified.as_str()]
+        );
+        assert_eq!(
+            texts(&footer_summary(&app, &[Size, Name, Position])),
+            vec!["3 B", "logo.png", "1/1"]
+        );
+        assert!(footer_summary(&app, &[]).is_empty());
+
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn entry_fields_are_skipped_without_a_focused_entry() {
+        let root = temp_path("statusbar-empty");
+        fs::create_dir_all(&root).unwrap();
+        let app = App::new_at(root.clone()).unwrap();
+
+        let summary = footer_summary(&app, &[Permissions, Owner, Size, Modified, Position]);
+        assert_eq!(texts(&summary), vec!["0/0"]);
+
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn compaction_shortens_the_name_then_drops_trailing_fields() {
+        let summary = parts(&[
+            (Permissions, "-rw-r--r--"),
+            (Name, "a-rather-long-file-name.txt"),
+            (Modified, "2 days ago"),
+        ]);
+        let full = "-rw-r--r--  a-rather-long-file-name.txt  2 days ago";
+        assert_eq!(joined(&summary, 100), full);
+
+        let shortened = joined(&summary, 40);
+        assert!(shortened.starts_with("-rw-r--r--  "), "{shortened:?}");
+        assert!(shortened.ends_with("  2 days ago"), "{shortened:?}");
+        assert!(shortened.contains('…'), "{shortened:?}");
+        assert!(crate::ui::helpers::display_width(&shortened) <= 40);
+
+        // Dropping `modified` frees room, which the name gets back.
+        assert_eq!(
+            joined(&summary, 20),
+            format!(
+                "-rw-r--r--  {}",
+                crate::ui::helpers::truncate_middle("a-rather-long-file-name.txt", 8)
+            )
+        );
+        assert_eq!(joined(&summary, 12), "-rw-r--r--");
+        assert_eq!(joined(&[], 10), "");
+    }
+
+    #[test]
+    fn git_follows_the_configured_order() {
+        let root = temp_path("statusbar-git-order");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("logo.png"), "png").unwrap();
+        let mut app = App::new_at(root.clone()).unwrap();
+        app.set_git_branch_for_test(Some("main"));
+
+        let summary = footer_summary(&app, &[Git, Name, Position]);
+        assert_eq!(texts(&summary), vec!["main", "logo.png", "1/1"]);
+        let label = git_label_for_width("main", false, usize::MAX).unwrap();
+        assert_eq!(joined(&summary, 80), format!("{label}  logo.png  1/1"));
+
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn compaction_shortens_the_name_before_the_git_branch() {
+        let summary = vec![
+            SummaryPart::new(Name, "a-rather-long-file-name.txt"),
+            SummaryPart::git("feature/status-bar-summary", true),
+            SummaryPart::new(Position, "1/1"),
+        ];
+        let label = git_label_for_width("feature/status-bar-summary", true, usize::MAX).unwrap();
+        let full = format!("a-rather-long-file-name.txt  {label}  1/1");
+        let full_width = crate::ui::helpers::display_width(&full);
+        assert_eq!(joined(&summary, full_width), full);
+
+        // A little less room: the branch gives way first, the name stays whole.
+        let tighter = joined(&summary, full_width - 4);
+        assert!(
+            tighter.starts_with("a-rather-long-file-name.txt  "),
+            "{tighter:?}"
+        );
+        assert!(
+            tighter.contains('…') && tighter.ends_with(" *  1/1"),
+            "{tighter:?}"
+        );
+
+        // Too narrow for everything: trailing fields are dropped first.
+        // At 20 columns all three still fit at their shortest; at 15 the
+        // position has to go.
+        assert_eq!(compact_summary_parts(&summary, 20).len(), 3);
+        let narrow = compact_summary_parts(&summary, 15);
+        assert_eq!(
+            narrow.iter().map(|(field, _)| *field).collect::<Vec<_>>(),
+            vec![Name, Git]
+        );
+        for width in [15, 20, 30] {
+            assert!(crate::ui::helpers::display_width(&joined(&summary, width)) <= width);
+        }
+    }
 }

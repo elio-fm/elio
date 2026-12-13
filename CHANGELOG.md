@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added `[ui] statusbar_metadata` to choose which details the status bar summary shows and in which order: position, name, size, modification time, `permissions` and `owner` (`user:group`) on Unix, and the Git branch. The default matches the current status bar, and `[]` hides the summary. ([#438])
+
 ### Fixed
 
 - Fixed name sorting letting separators inside names decide the order before the letters, so `linux-cheat-sheet.pdf` now sorts before `Linux_parancsok.doc`. Names starting with punctuation, such as dotfiles, still sort first. ([#432])
@@ -466,6 +470,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.1.0]: https://github.com/elio-fm/elio/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/elio-fm/elio/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/elio-fm/elio/releases/tag/v1.0.0
+[#438]: https://github.com/elio-fm/elio/issues/438
 [#432]: https://github.com/elio-fm/elio/issues/432
 [#426]: https://github.com/elio-fm/elio/issues/426
 [#421]: https://github.com/elio-fm/elio/pull/421

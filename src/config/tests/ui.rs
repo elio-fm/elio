@@ -270,3 +270,45 @@ fn config_narrow_settings_reject_invalid_values() {
         );
     }
 }
+
+// `[ui] statusbar_metadata`.
+fn statusbar_fields(source: &str) -> Vec<crate::config::StatusbarField> {
+    Config::from_str(source)
+        .expect("config should parse")
+        .ui
+        .statusbar_metadata
+        .as_slice()
+        .to_vec()
+}
+
+#[test]
+fn config_statusbar_metadata_defaults_to_stock_summary() {
+    use crate::config::StatusbarField::{Git, Name, Position};
+    for source in ["", "[ui]"] {
+        assert_eq!(statusbar_fields(source), vec![Position, Name, Git]);
+    }
+}
+
+#[test]
+fn config_statusbar_metadata_accepts_all_fields_in_any_order() {
+    use crate::config::StatusbarField::*;
+    let source = r#"
+[ui]
+statusbar_metadata = ["git", "modified", "size", "owner", "permissions", "name", "position"]
+"#;
+    assert_eq!(
+        statusbar_fields(source),
+        vec![Git, Modified, Size, Owner, Permissions, Name, Position]
+    );
+    assert_eq!(statusbar_fields("[ui]\nstatusbar_metadata = []"), vec![]);
+}
+
+#[test]
+fn config_statusbar_metadata_rejects_invalid_values() {
+    for value in [r#"["date"]"#, r#"["name", "name"]"#, r#""name""#, "true"] {
+        assert!(
+            Config::from_str(&format!("[ui]\nstatusbar_metadata = {value}")).is_err(),
+            "expected statusbar_metadata = {value} to be rejected"
+        );
+    }
+}

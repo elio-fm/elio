@@ -207,7 +207,7 @@ fn render_browser(
     }
 }
 
-fn entry_detail(app: &App, entry: &Entry) -> Option<String> {
+pub(super) fn entry_detail(app: &App, entry: &Entry) -> Option<String> {
     if let Some(target) = symlink_target_detail(entry) {
         Some(target)
     } else if entry.is_dir() {
@@ -217,7 +217,7 @@ fn entry_detail(app: &App, entry: &Entry) -> Option<String> {
     }
 }
 
-fn entry_modified(entry: &Entry) -> String {
+pub(super) fn entry_modified(entry: &Entry) -> String {
     entry
         .modified
         .map(|time| match config::ui().date_format {
