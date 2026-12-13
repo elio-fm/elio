@@ -34,7 +34,6 @@ impl SelectedPaths {
         self.inner.iter()
     }
 
-    #[cfg(unix)]
     pub(crate) fn ordered(&self) -> impl Iterator<Item = &PathBuf> {
         self.order.iter()
     }
@@ -144,7 +143,6 @@ impl super::FileBrowserState {
             .unwrap_or_default()
     }
 
-    #[cfg(unix)]
     pub(crate) fn selected_paths_in_selection_order(&self) -> Vec<PathBuf> {
         self.selected_paths.ordered().cloned().collect()
     }
