@@ -2,6 +2,7 @@ mod action_bindings;
 mod binding_parsing;
 mod binding_validation;
 mod default_bindings;
+mod run_bindings;
 #[cfg(test)]
 mod tests;
 

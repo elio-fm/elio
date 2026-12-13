@@ -1,3 +1,4 @@
+use super::run_bindings::RunBinding;
 use super::{binding_parsing::KeysConfigOverride, binding_validation::resolve_key_overrides};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers};
 
@@ -66,6 +67,8 @@ pub(crate) enum Action {
     ScrollPreviewDown,
     TextCursor(KeyCode),
     FuzzyResult(KeyCode),
+    /// A `[keys] run` command, by index into `KeyBindings::run`.
+    Run(u16),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -479,7 +482,7 @@ impl KeyList {
         self.0.iter().any(|spec| spec.matches_event(key))
     }
 
-    fn matches_legacy_shifted_event(&self, key: KeyEvent) -> bool {
+    pub(super) fn matches_legacy_shifted_event(&self, key: KeyEvent) -> bool {
         self.0
             .iter()
             .any(|spec| spec.matches_legacy_shifted_event(key))
@@ -611,6 +614,8 @@ pub(crate) struct KeyBindings {
     pub text_cursor_end: KeyList,
     pub fuzzy_previous_result: KeyList,
     pub fuzzy_next_result: KeyList,
+    /// `[keys] run` commands, resolved after the built-in actions.
+    pub run: Vec<RunBinding>,
 }
 
 impl KeyBindings {
@@ -627,6 +632,8 @@ impl KeyBindings {
     ) -> Option<Action> {
         self.find_action_for_key(key, context, false)
             .or_else(|| self.find_action_for_key(key, context, true))
+            .or_else(|| self.run_action_for_key(key, false))
+            .or_else(|| self.run_action_for_key(key, true))
     }
 
     fn find_action_for_key(
@@ -681,7 +688,7 @@ impl KeyBindings {
             .collect()
     }
 
-    fn bindings(&self) -> [(&KeyList, Action); 75] {
+    pub(super) fn bindings(&self) -> [(&KeyList, Action); 75] {
         [
             (&self.clear_selection, Action::ClearSelection),
             (&self.cancel, Action::Cancel),

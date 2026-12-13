@@ -9,6 +9,7 @@ impl App {
     pub fn process_background_jobs(&mut self) -> bool {
         let mut dirty = self.show_pending_new_tab_command_status(Instant::now());
         dirty |= self.process_folder_sizes();
+        dirty |= self.process_custom_runs();
         let started_at = Instant::now();
         let mut processed = 0usize;
 

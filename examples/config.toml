@@ -247,3 +247,28 @@
 # scroll_preview_down  = ["J", "shift+down"]
 # scroll_preview_left  = ["H", "shift+left"]
 # scroll_preview_right = ["L", "shift+right"]
+#
+# Custom commands: bind keys to external programs or scripts.
+# No shell is involved: the command is split into arguments first, then the
+# placeholders are filled in, so file names never need quoting. For pipes,
+# ";" or redirection, call a script (or a shell such as `sh -c` / `cmd /C`).
+#   {cwd}      the folder being browsed
+#   {path}     selected items (one argument each), or the hovered item
+#   {path1}..  the N-th selected item, in selection order
+#   {hovered}  the item under the cursor
+# A leading "~" means the home directory.
+# detach = true starts the program in the background without its terminal
+# I/O, which suits GUI programs and ones that open their own window;
+# otherwise elio suspends, the command runs in this terminal, and the folder
+# is reloaded when it exits. "Running <program>…" shows while it runs, and a
+# failure leaves its exit status in the status bar.
+# clear_selection = true clears the selection once the command has started.
+# Keys used by a built-in action are skipped; unbind the action first.
+# Commands are not run while elio itself runs through sudo or doas.
+# run = [
+#   { key = "alt+t", command = "foot -D {cwd}", detach = true },
+#   { key = "alt+v", command = "mpv {path}", detach = true },
+#   { key = "alt+d", command = "~/bin/dedupe.sh {path}", clear_selection = true },
+#   # Windows: a new Windows Terminal tab in the current folder
+#   { key = "alt+n", command = 'wt.exe -w 0 new-tab -d "{cwd}" cmd.exe /K cls', detach = true },
+# ]

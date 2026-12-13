@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Added `[ui] statusbar_metadata` to choose which details the status bar summary shows and in which order: position, name, size, modification time, `permissions` and `owner` (`user:group`) on Unix, and the Git branch. The default matches the current status bar, and `[]` hides the summary. ([#438])
+- Added `[keys] run` to bind keys to external programs or scripts, with `{cwd}`, `{path}`, `{path1}`…, and `{hovered}` placeholders, `~` expansion, an optional `detach` mode that keeps elio usable while the program runs, and `clear_selection`. ([#361])
 
 ### Fixed
 
@@ -485,6 +486,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#381]: https://github.com/elio-fm/elio/issues/381
 [#375]: https://github.com/elio-fm/elio/issues/375
 [#372]: https://github.com/elio-fm/elio/issues/372
+[#361]: https://github.com/elio-fm/elio/issues/361
 [#360]: https://github.com/elio-fm/elio/issues/360
 [#355]: https://github.com/elio-fm/elio/issues/355
 [#352]: https://github.com/elio-fm/elio/issues/352

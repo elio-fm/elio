@@ -838,6 +838,32 @@ fn run_app(
                         }
                         None
                     }
+                    PendingTerminalTask::RunCommand { program, args, cwd } => {
+                        input_reader.set_paused(true);
+                        // Stay on the alternate screen (cleared for the banner)
+                        // so nothing lands in the shell's scrollback.
+                        suspend_terminal(terminal, drainer, false, kitty_dnd)?;
+                        execute!(
+                            terminal.backend_mut(),
+                            crossterm::terminal::Clear(crossterm::terminal::ClearType::All),
+                            crossterm::cursor::MoveTo(0, 0),
+                            crossterm::style::Print(crate::app::run_command::running_banner(
+                                &program
+                            )),
+                        )?;
+                        let result =
+                            crate::app::run_command::run_in_terminal(&program, &args, &cwd);
+                        resume_terminal(terminal, drainer, kitty_dnd)?;
+                        app.invalidate_terminal_image_overlay_after_terminal_task();
+                        input_reader.set_paused(false);
+                        refresh_after_shell(&mut app, &cwd);
+                        if let Some(message) =
+                            crate::app::run_command::finished_message(&program, &result)
+                        {
+                            app.set_status_message(message);
+                        }
+                        None
+                    }
                     PendingTerminalTask::Zoxide => {
                         let cwd = app.file_browser.cwd.clone();
                         if let Some(result) = zoxide::preflight(&cwd) {

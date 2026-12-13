@@ -156,6 +156,12 @@ pub(crate) enum PendingTerminalTask {
     ShellHere {
         cwd: PathBuf,
     },
+    /// A `[keys] run` command without `detach`, run in the suspended terminal.
+    RunCommand {
+        program: std::ffi::OsString,
+        args: Vec<std::ffi::OsString>,
+        cwd: PathBuf,
+    },
     Zoxide,
 }
 
@@ -201,6 +207,8 @@ pub struct App {
     /// Set by features that need direct terminal control. The terminal runtime
     /// drains this, suspends the TUI, runs the task, then restores the TUI.
     pub(crate) pending_terminal_task: Option<PendingTerminalTask>,
+    /// Detached `[keys] run` commands that are still running.
+    pub(crate) custom_runs: super::actions::run_command::CustomRuns,
 }
 
 impl App {
@@ -290,6 +298,7 @@ impl App {
             should_change_directory_on_quit: true,
             chooser: ChooserState::default(),
             pending_terminal_task: None,
+            custom_runs: Default::default(),
         };
         app.file_browser.sort_mode = crate::config::ui().default_sort;
         app.file_browser.in_trash = crate::places::path_is_trash(&app.file_browser.cwd);
