@@ -209,44 +209,22 @@ pub(super) fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App, pa
             spans.push(Span::raw("  "));
         }
 
-        // Keep the summary off the window edge when no chip precedes it
-        // (chips already carry their own padding).
-        if spans.is_empty() {
-            chips_width += 1;
-            spans.push(Span::raw(" "));
-        }
-
         let available_after_chips = sections[0].width.saturating_sub(chips_width) as usize;
-        let desired_summary_width = summary_width(&summary).min(available_after_chips);
-        let show_git = statusbar_fields.contains(StatusbarField::Git);
-        let git_label = app.git_branch().filter(|_| show_git).and_then(|branch| {
-            git_label_for_width(
-                branch,
-                app.git_dirty(),
-                available_after_chips
-                    .saturating_sub(desired_summary_width)
-                    .saturating_sub(helpers::display_width(" │ ")),
-            )
-        });
-        let git_width = git_label
-            .as_deref()
-            .map(|label| helpers::display_width(" │ ") + helpers::display_width(label))
-            .unwrap_or(0);
-
-        let summary_width = available_after_chips.saturating_sub(git_width);
-        spans.push(Span::styled(
-            compact_summary_parts(&summary, summary_width),
-            Style::default()
-                .fg(palette.text)
-                .add_modifier(Modifier::BOLD),
-        ));
-        if let Some(label) = git_label {
-            spans.push(Span::styled(" │ ", Style::default().fg(palette.muted)));
+        for (index, (field, text)) in compact_summary_parts(&summary, available_after_chips)
+            .into_iter()
+            .enumerate()
+        {
+            if index > 0 {
+                spans.push(Span::raw("  "));
+            }
+            let color = if field == StatusbarField::Git {
+                palette.muted
+            } else {
+                palette.text
+            };
             spans.push(Span::styled(
-                label,
-                Style::default()
-                    .fg(palette.muted)
-                    .add_modifier(Modifier::BOLD),
+                text,
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
             ));
         }
 
@@ -264,17 +242,82 @@ pub(super) fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App, pa
     );
 }
 
-/// One field of the footer summary and its rendered text.
-pub(in crate::ui) type SummaryPart = (StatusbarField, String);
+/// One field of the footer summary.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::ui) struct SummaryPart {
+    pub(in crate::ui) field: StatusbarField,
+    /// The field's text; for `git`, the branch name.
+    pub(in crate::ui) text: String,
+    /// Whether the Git worktree has uncommitted changes (`git` only).
+    pub(in crate::ui) git_dirty: bool,
+}
+
+impl SummaryPart {
+    pub(in crate::ui) fn new(field: StatusbarField, text: impl Into<String>) -> Self {
+        Self {
+            field,
+            text: text.into(),
+            git_dirty: false,
+        }
+    }
+
+    pub(in crate::ui) fn git(branch: impl Into<String>, dirty: bool) -> Self {
+        Self {
+            field: StatusbarField::Git,
+            text: branch.into(),
+            git_dirty: dirty,
+        }
+    }
+
+    fn full_text(&self) -> String {
+        match self.field {
+            StatusbarField::Git => {
+                git_label_for_width(&self.text, self.git_dirty, usize::MAX).unwrap_or_default()
+            }
+            _ => self.text.clone(),
+        }
+    }
+
+    fn full_width(&self) -> usize {
+        helpers::display_width(&self.full_text())
+    }
+
+    /// The narrowest this field can be drawn: the name and the Git branch can
+    /// be shortened, other fields are shown whole or not at all.
+    fn min_width(&self) -> usize {
+        let full = self.full_width();
+        match self.field {
+            StatusbarField::Name => full.min(FOOTER_MIN_NAME_WIDTH),
+            StatusbarField::Git => {
+                let fixed = full - helpers::display_width(&self.text);
+                full.min(fixed + FOOTER_MIN_GIT_BRANCH_WIDTH)
+            }
+            _ => full,
+        }
+    }
+
+    fn shrinks(&self) -> bool {
+        matches!(self.field, StatusbarField::Name | StatusbarField::Git)
+    }
+
+    /// The text fitted into `width`, or `None` when it cannot fit.
+    fn render(&self, width: usize) -> Option<String> {
+        if width >= self.full_width() {
+            return Some(self.full_text());
+        }
+        match self.field {
+            StatusbarField::Git => git_label_for_width(&self.text, self.git_dirty, width),
+            _ => Some(helpers::truncate_middle(&self.text, width)),
+        }
+    }
+}
 
 const SUMMARY_SEPARATOR_WIDTH: usize = 2;
 
-/// Builds the footer summary from `[ui] statusbar_metadata`, in
-/// the configured order. `git` is not part of the summary text; it is drawn
-/// after it with its own separator. Entry fields (permissions, owner, size,
-/// modified) are only available for a focused entry outside the duplicate
-/// finder; elsewhere only position and name are shown. Fields without a value
-/// are skipped.
+/// Builds the footer summary from `[ui] statusbar_metadata`, in the configured
+/// order. Entry fields (permissions, owner, size, modified) are only available
+/// for a focused entry outside the duplicate finder; elsewhere only position,
+/// name and git are shown. Fields without a value are skipped.
 pub(in crate::ui) fn footer_summary(app: &App, fields: &[StatusbarField]) -> Vec<SummaryPart> {
     let stock = app.selection_summary();
     let (position, name) = stock
@@ -296,18 +339,20 @@ pub(in crate::ui) fn footer_summary(app: &App, fields: &[StatusbarField]) -> Vec
                     entry.and_then(|e| super::file_browser_pane::entry_detail(app, e))
                 }
                 StatusbarField::Modified => entry.map(super::file_browser_pane::entry_modified),
-                StatusbarField::Git => None,
+                StatusbarField::Git => {
+                    return app
+                        .git_branch()
+                        .filter(|branch| !branch.is_empty())
+                        .map(|branch| SummaryPart::git(branch, app.git_dirty()));
+                }
             }?;
-            (!text.is_empty()).then_some((field, text))
+            (!text.is_empty()).then(|| SummaryPart::new(field, text))
         })
         .collect()
 }
 
-fn summary_width(parts: &[SummaryPart]) -> usize {
-    parts
-        .iter()
-        .map(|(_, text)| helpers::display_width(text))
-        .sum::<usize>()
+fn min_summary_width(parts: &[SummaryPart]) -> usize {
+    parts.iter().map(SummaryPart::min_width).sum::<usize>()
         + SUMMARY_SEPARATOR_WIDTH * parts.len().saturating_sub(1)
 }
 
@@ -316,61 +361,53 @@ fn summary_width(parts: &[SummaryPart]) -> usize {
 fn summary_min_width(parts: &[SummaryPart]) -> usize {
     match parts {
         [] => 0,
-        [(_, first), (StatusbarField::Name, name), ..] => {
-            helpers::display_width(first)
-                + SUMMARY_SEPARATOR_WIDTH
-                + helpers::display_width(name).min(FOOTER_MIN_NAME_WIDTH)
-        }
-        [(_, first), ..] => helpers::display_width(first),
+        [_, second, ..] if second.field == StatusbarField::Name => min_summary_width(&parts[..2]),
+        [first, ..] => first.min_width(),
     }
 }
 
-/// Fits the summary into `width`. Fields are dropped from the end until the
-/// rest fits with the name at its shortest (`FOOTER_MIN_NAME_WIDTH`), so the
-/// configured order is also the priority; the name then gets all the width
-/// left and is shortened in the middle only as much as needed. A lone
-/// remaining field is truncated.
-pub(in crate::ui) fn compact_summary_parts(parts: &[SummaryPart], width: usize) -> String {
-    let min_width = |parts: &[SummaryPart]| {
-        parts
-            .iter()
-            .map(|(field, text)| {
-                let text_width = helpers::display_width(text);
-                if *field == StatusbarField::Name {
-                    text_width.min(FOOTER_MIN_NAME_WIDTH)
-                } else {
-                    text_width
-                }
-            })
-            .sum::<usize>()
-            + SUMMARY_SEPARATOR_WIDTH * parts.len().saturating_sub(1)
-    };
-
+/// Fits the summary into `width` and returns the fields to draw, in order.
+///
+/// Fields are dropped from the end until the rest fits with the name and the
+/// Git branch at their shortest, so the configured order is also the priority.
+/// The width left over then goes to the name first and the branch second, so
+/// both are shortened in the middle only as much as needed.
+pub(in crate::ui) fn compact_summary_parts(
+    parts: &[SummaryPart],
+    width: usize,
+) -> Vec<(StatusbarField, String)> {
     let mut kept = parts;
-    while kept.len() > 1 && min_width(kept) > width {
+    while kept.len() > 1 && min_summary_width(kept) > width {
         kept = &kept[..kept.len() - 1];
     }
-    if let [(_, text)] = kept {
-        return helpers::truncate_middle(text, width);
-    }
 
-    let others_width = summary_width(kept)
-        - kept
-            .iter()
-            .filter(|(field, _)| *field == StatusbarField::Name)
-            .map(|(_, text)| helpers::display_width(text))
-            .sum::<usize>();
-    let name_budget = width.saturating_sub(others_width);
+    let fixed_width = kept
+        .iter()
+        .filter(|part| !part.shrinks())
+        .map(SummaryPart::full_width)
+        .sum::<usize>()
+        + SUMMARY_SEPARATOR_WIDTH * kept.len().saturating_sub(1);
+    let mut budget = width.saturating_sub(fixed_width);
+    let find = |field| kept.iter().find(|part| part.field == field);
+    let git_reserve = find(StatusbarField::Git).map_or(0, SummaryPart::min_width);
+    let name_width = find(StatusbarField::Name).map(|name| {
+        let granted = name.full_width().min(budget.saturating_sub(git_reserve));
+        budget -= granted;
+        granted
+    });
+    let git_width = budget;
+
     kept.iter()
-        .map(|(field, text)| {
-            if *field == StatusbarField::Name {
-                helpers::truncate_middle(text, name_budget)
-            } else {
-                text.clone()
-            }
+        .filter_map(|part| {
+            let text = match part.field {
+                StatusbarField::Name => part.render(name_width.unwrap_or(0)),
+                StatusbarField::Git => part.render(git_width),
+                _ if kept.len() == 1 => part.render(width),
+                _ => Some(part.full_text()),
+            }?;
+            Some((part.field, text))
         })
-        .collect::<Vec<_>>()
-        .join("  ")
+        .collect()
 }
 
 fn render_local_filter_status(frame: &mut Frame<'_>, area: Rect, app: &App, palette: Palette) {
@@ -419,12 +456,16 @@ pub(in crate::ui) fn status_section_width(total_width: u16, status_message: &str
 pub(in crate::ui) fn compact_footer_summary(summary: &str, width: usize) -> String {
     let parts = match summary.split_once("  ") {
         Some((position, name)) => vec![
-            (StatusbarField::Position, position.to_string()),
-            (StatusbarField::Name, name.to_string()),
+            SummaryPart::new(StatusbarField::Position, position),
+            SummaryPart::new(StatusbarField::Name, name),
         ],
-        None => vec![(StatusbarField::Position, summary.to_string())],
+        None => vec![SummaryPart::new(StatusbarField::Position, summary)],
     };
     compact_summary_parts(&parts, width)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>()
+        .join("  ")
 }
 
 pub(in crate::ui) fn git_label_for_width(

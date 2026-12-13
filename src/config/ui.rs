@@ -93,7 +93,7 @@ pub(crate) enum StatusbarField {
     Size,
     /// Last modification time, formatted according to `date_format`.
     Modified,
-    /// Current Git branch, always drawn at the end of the summary.
+    /// Current Git branch, marked with ` *` when the worktree has changes.
     Git,
 }
 
@@ -150,10 +150,6 @@ impl StatusbarFields {
 
     pub(crate) fn as_slice(&self) -> &[StatusbarField] {
         &self.fields[..self.len]
-    }
-
-    pub(crate) fn contains(&self, field: StatusbarField) -> bool {
-        self.as_slice().contains(&field)
     }
 }
 
