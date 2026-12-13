@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed name sorting letting separators inside names decide the order before the letters, so `linux-cheat-sheet.pdf` now sorts before `Linux_parancsok.doc`. Names starting with punctuation, such as dotfiles, still sort first. ([#432])
+
 ## [1.16.0] - 2026-12-12
 
 ### Added
@@ -462,6 +466,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.1.0]: https://github.com/elio-fm/elio/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/elio-fm/elio/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/elio-fm/elio/releases/tag/v1.0.0
+[#432]: https://github.com/elio-fm/elio/issues/432
 [#426]: https://github.com/elio-fm/elio/issues/426
 [#421]: https://github.com/elio-fm/elio/pull/421
 [#420]: https://github.com/elio-fm/elio/discussions/420
