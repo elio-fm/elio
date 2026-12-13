@@ -10,6 +10,7 @@
 # metadata = ["size", "modified"]  # item details and their order: size, modified, permissions (Unix); [] hides all
 # narrow_width = 0  # list rows narrower than this many columns use narrow_metadata (0 disables)
 # narrow_metadata = ["modified"]  # item details for narrow list rows, like metadata; [] shows names only
+# statusbar_metadata = ["position", "name", "git"]  # status bar summary and its order: position, name, size, modified, permissions and owner (Unix), git; [] hides all
 # start_in_grid = false  # open in grid view on startup (toggle with v)
 
 # [preview]

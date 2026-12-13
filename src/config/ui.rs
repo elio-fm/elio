@@ -77,6 +77,105 @@ impl TryFrom<Vec<MetadataField>> for MetadataFields {
     }
 }
 
+/// A field shown in the status bar summary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum StatusbarField {
+    /// Position of the focused item, e.g. `12/340`.
+    Position,
+    /// Name of the focused item.
+    Name,
+    /// `ls -l`-style type and permission bits (Unix only).
+    Permissions,
+    /// `owner:group` of the focused item (Unix only).
+    Owner,
+    /// File size, or item count for folders, like the size column.
+    Size,
+    /// Last modification time, formatted according to `date_format`.
+    Modified,
+    /// Current Git branch, always drawn at the end of the summary.
+    Git,
+}
+
+impl StatusbarField {
+    const ALL: [Self; 7] = [
+        Self::Position,
+        Self::Name,
+        Self::Permissions,
+        Self::Owner,
+        Self::Size,
+        Self::Modified,
+        Self::Git,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Position => "position",
+            Self::Name => "name",
+            Self::Permissions => "permissions",
+            Self::Owner => "owner",
+            Self::Size => "size",
+            Self::Modified => "modified",
+            Self::Git => "git",
+        }
+    }
+}
+
+/// The ordered, duplicate-free list of fields from `[ui] statusbar_metadata`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(try_from = "Vec<StatusbarField>")]
+pub(crate) struct StatusbarFields {
+    fields: [StatusbarField; StatusbarField::ALL.len()],
+    len: usize,
+}
+
+impl StatusbarFields {
+    pub(crate) fn new(fields: &[StatusbarField]) -> Result<Self, String> {
+        let mut result = Self {
+            fields: StatusbarField::ALL,
+            len: 0,
+        };
+        for &field in fields {
+            if result.as_slice().contains(&field) {
+                return Err(format!(
+                    "duplicate statusbar_metadata field `{}`",
+                    field.name()
+                ));
+            }
+            result.fields[result.len] = field;
+            result.len += 1;
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn as_slice(&self) -> &[StatusbarField] {
+        &self.fields[..self.len]
+    }
+
+    pub(crate) fn contains(&self, field: StatusbarField) -> bool {
+        self.as_slice().contains(&field)
+    }
+}
+
+impl Default for StatusbarFields {
+    fn default() -> Self {
+        Self::new(&[
+            StatusbarField::Position,
+            StatusbarField::Name,
+            StatusbarField::Git,
+        ])
+        .expect("default statusbar fields are unique")
+    }
+}
+
+impl TryFrom<Vec<StatusbarField>> for StatusbarFields {
+    type Error = String;
+
+    fn try_from(fields: Vec<StatusbarField>) -> Result<Self, Self::Error> {
+        Self::new(&fields)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct UiConfig {
     pub show_top_bar: bool,
@@ -88,6 +187,7 @@ pub(crate) struct UiConfig {
     pub metadata: MetadataFields,
     pub narrow_width: u16,
     pub narrow_metadata: Option<MetadataFields>,
+    pub statusbar_metadata: StatusbarFields,
     pub start_in_grid: bool,
 }
 
@@ -103,6 +203,7 @@ impl Default for UiConfig {
             metadata: MetadataFields::default(),
             narrow_width: 0,
             narrow_metadata: None,
+            statusbar_metadata: StatusbarFields::default(),
             start_in_grid: false,
         }
     }
@@ -119,6 +220,7 @@ pub(super) struct UiConfigOverride {
     metadata: Option<MetadataFields>,
     narrow_width: Option<u16>,
     narrow_metadata: Option<MetadataFields>,
+    statusbar_metadata: Option<StatusbarFields>,
     start_in_grid: Option<bool>,
 }
 
@@ -150,6 +252,9 @@ impl UiConfig {
         }
         if let Some(narrow_metadata) = overrides.narrow_metadata {
             self.narrow_metadata = Some(narrow_metadata);
+        }
+        if let Some(statusbar_metadata) = overrides.statusbar_metadata {
+            self.statusbar_metadata = statusbar_metadata;
         }
         if let Some(start_in_grid) = overrides.start_in_grid {
             self.start_in_grid = start_in_grid;

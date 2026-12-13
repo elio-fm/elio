@@ -339,3 +339,119 @@ fn paste_status_chip_shows_queued_count() {
     fs::remove_dir_all(src_dir).expect("failed to remove source dir");
     fs::remove_dir_all(dst_dir).expect("failed to remove destination dir");
 }
+
+#[test]
+fn summary_keeps_one_column_from_the_edge_without_adding_space_after_chips() {
+    let root = temp_path("summary-edge");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("logo.png"), "png").unwrap();
+    let mut app = App::new_at(root.clone()).unwrap();
+
+    let plain = row_text(&render_footer(&app, 60), 0);
+    assert!(plain.starts_with(" 1/1  logo.png"), "{plain:?}");
+
+    app.handle_event(Event::Key(KeyEvent::from(KeyCode::Char(' '))))
+        .unwrap();
+    let with_chip = row_text(&render_footer(&app, 60), 0);
+    assert!(
+        with_chip.starts_with(" 1 selected   1/1  logo.png"),
+        "{with_chip:?}"
+    );
+
+    drop(app);
+    fs::remove_dir_all(root).unwrap();
+}
+
+// `[ui] statusbar_metadata`.
+mod statusbar_metadata {
+    use super::super::super::status_bar::{SummaryPart, compact_summary_parts, footer_summary};
+    use super::temp_path;
+    use crate::{
+        app::App,
+        config::StatusbarField::{self, *},
+        filesystem::{format_ls_permissions, format_owner_group},
+    };
+    use std::fs;
+
+    fn texts(parts: &[SummaryPart]) -> Vec<&str> {
+        parts.iter().map(|(_, text)| text.as_str()).collect()
+    }
+
+    fn parts(items: &[(StatusbarField, &str)]) -> Vec<SummaryPart> {
+        items
+            .iter()
+            .map(|(field, text)| (*field, (*text).to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn fields_follow_the_configured_order() {
+        let root = temp_path("statusbar-fields");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("logo.png"), "png").unwrap();
+        let app = App::new_at(root.clone()).unwrap();
+        let entry = app.selected_entry().unwrap().clone();
+        let permissions = format_ls_permissions(&entry.path).unwrap();
+        let owner = format_owner_group(&entry.path).unwrap();
+        let modified = crate::ui::file_browser_pane::entry_modified(&entry);
+
+        assert_eq!(
+            texts(&footer_summary(&app, &[Position, Name, Git])),
+            vec!["1/1", "logo.png"],
+            "git is drawn separately, not as summary text"
+        );
+        assert_eq!(
+            texts(&footer_summary(&app, &[Permissions, Owner, Modified])),
+            vec![permissions.as_str(), owner.as_str(), modified.as_str()]
+        );
+        assert_eq!(
+            texts(&footer_summary(&app, &[Size, Name, Position])),
+            vec!["3 B", "logo.png", "1/1"]
+        );
+        assert!(footer_summary(&app, &[]).is_empty());
+
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn entry_fields_are_skipped_without_a_focused_entry() {
+        let root = temp_path("statusbar-empty");
+        fs::create_dir_all(&root).unwrap();
+        let app = App::new_at(root.clone()).unwrap();
+
+        let summary = footer_summary(&app, &[Permissions, Owner, Size, Modified, Position]);
+        assert_eq!(texts(&summary), vec!["0/0"]);
+
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn compaction_shortens_the_name_then_drops_trailing_fields() {
+        let summary = parts(&[
+            (Permissions, "-rw-r--r--"),
+            (Name, "a-rather-long-file-name.txt"),
+            (Modified, "2 days ago"),
+        ]);
+        let full = "-rw-r--r--  a-rather-long-file-name.txt  2 days ago";
+        assert_eq!(compact_summary_parts(&summary, 100), full);
+
+        let shortened = compact_summary_parts(&summary, 40);
+        assert!(shortened.starts_with("-rw-r--r--  "), "{shortened:?}");
+        assert!(shortened.ends_with("  2 days ago"), "{shortened:?}");
+        assert!(shortened.contains('…'), "{shortened:?}");
+        assert!(crate::ui::helpers::display_width(&shortened) <= 40);
+
+        // Dropping `modified` frees room, which the name gets back.
+        assert_eq!(
+            compact_summary_parts(&summary, 20),
+            format!(
+                "-rw-r--r--  {}",
+                crate::ui::helpers::truncate_middle("a-rather-long-file-name.txt", 8)
+            )
+        );
+        assert_eq!(compact_summary_parts(&summary, 12), "-rw-r--r--");
+        assert_eq!(compact_summary_parts(&[], 10), "");
+    }
+}

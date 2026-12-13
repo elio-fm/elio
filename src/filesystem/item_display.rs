@@ -179,6 +179,113 @@ pub(crate) fn format_ls_permissions(_path: &Path) -> Option<String> {
     None
 }
 
+/// Formats the entry's owner as `user:group`, like the owner/group columns of
+/// `ls -l`. Reads the entry itself, not a symlink target. Names are resolved
+/// through NSS and cached per id; unknown ids fall back to the number.
+/// Returns `None` when the metadata cannot be read or on non-Unix.
+#[cfg(unix)]
+pub(crate) fn format_owner_group(path: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    Some(format!(
+        "{}:{}",
+        owner_name(metadata.uid()),
+        group_name(metadata.gid())
+    ))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn format_owner_group(_path: &Path) -> Option<String> {
+    None
+}
+
+#[cfg(unix)]
+thread_local! {
+    // The footer is redrawn every frame; NSS lookups can be slow (LDAP/SSSD),
+    // so remember every id we have already resolved.
+    static OWNER_NAMES: std::cell::RefCell<std::collections::HashMap<u32, String>> =
+        std::cell::RefCell::default();
+    static GROUP_NAMES: std::cell::RefCell<std::collections::HashMap<u32, String>> =
+        std::cell::RefCell::default();
+}
+
+#[cfg(unix)]
+fn owner_name(uid: u32) -> String {
+    OWNER_NAMES.with(|cache| {
+        cache
+            .borrow_mut()
+            .entry(uid)
+            .or_insert_with(|| lookup_owner_name(uid).unwrap_or_else(|| uid.to_string()))
+            .clone()
+    })
+}
+
+#[cfg(unix)]
+fn group_name(gid: u32) -> String {
+    GROUP_NAMES.with(|cache| {
+        cache
+            .borrow_mut()
+            .entry(gid)
+            .or_insert_with(|| lookup_group_name(gid).unwrap_or_else(|| gid.to_string()))
+            .clone()
+    })
+}
+
+#[cfg(unix)]
+fn lookup_owner_name(uid: u32) -> Option<String> {
+    let mut buffer = vec![0 as libc::c_char; 1024];
+    loop {
+        let mut passwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut result: *mut libc::passwd = std::ptr::null_mut();
+        let status = unsafe {
+            libc::getpwuid_r(
+                uid,
+                &mut passwd,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                &mut result,
+            )
+        };
+        if status == libc::ERANGE && buffer.len() < 1 << 20 {
+            buffer.resize(buffer.len() * 2, 0);
+            continue;
+        }
+        if status != 0 || result.is_null() || passwd.pw_name.is_null() {
+            return None;
+        }
+        let name = unsafe { std::ffi::CStr::from_ptr(passwd.pw_name) };
+        return Some(sanitize_terminal_text(&name.to_string_lossy()));
+    }
+}
+
+#[cfg(unix)]
+fn lookup_group_name(gid: u32) -> Option<String> {
+    let mut buffer = vec![0 as libc::c_char; 1024];
+    loop {
+        let mut group: libc::group = unsafe { std::mem::zeroed() };
+        let mut result: *mut libc::group = std::ptr::null_mut();
+        let status = unsafe {
+            libc::getgrgid_r(
+                gid,
+                &mut group,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+                &mut result,
+            )
+        };
+        if status == libc::ERANGE && buffer.len() < 1 << 20 {
+            buffer.resize(buffer.len() * 2, 0);
+            continue;
+        }
+        if status != 0 || result.is_null() || group.gr_name.is_null() {
+            return None;
+        }
+        let name = unsafe { std::ffi::CStr::from_ptr(group.gr_name) };
+        return Some(sanitize_terminal_text(&name.to_string_lossy()));
+    }
+}
+
 /// Renders a type character and Unix mode bits as the ten-column `ls -l` string.
 #[cfg(unix)]
 fn format_unix_mode(kind: char, mode: u32) -> String {
