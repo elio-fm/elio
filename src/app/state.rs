@@ -156,6 +156,12 @@ pub(crate) enum PendingTerminalTask {
     ShellHere {
         cwd: PathBuf,
     },
+    /// A `[custom] actions` entry with `mode = "terminal"`.
+    RunCommand {
+        program: std::ffi::OsString,
+        args: Vec<std::ffi::OsString>,
+        cwd: PathBuf,
+    },
     Zoxide,
 }
 
@@ -201,6 +207,9 @@ pub struct App {
     /// Set by features that need direct terminal control. The terminal runtime
     /// drains this, suspends the TUI, runs the task, then restores the TUI.
     pub(crate) pending_terminal_task: Option<PendingTerminalTask>,
+    /// `[custom] actions` state: running background actions and an action
+    /// waiting for its working directory.
+    pub(crate) custom_runs: super::actions::custom_actions::CustomRuns,
 }
 
 impl App {
@@ -290,6 +299,7 @@ impl App {
             should_change_directory_on_quit: true,
             chooser: ChooserState::default(),
             pending_terminal_task: None,
+            custom_runs: Default::default(),
         };
         app.file_browser.sort_mode = crate::config::ui().default_sort;
         app.file_browser.in_trash = crate::places::path_is_trash(&app.file_browser.cwd);

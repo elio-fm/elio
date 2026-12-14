@@ -20,7 +20,8 @@ const FOOTER_MIN_GIT_BRANCH_WIDTH: usize = 3;
 
 pub(super) fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App, palette: Palette) {
     helpers::fill_area(frame, area, palette.chrome, palette.text);
-    let status_message = app.status_message();
+    let status_message = app.status_with_custom_runs();
+    let status_message = status_message.as_ref();
     let status_width = status_section_width(area.width, status_message);
     let sections = Layout::default()
         .direction(Direction::Horizontal)

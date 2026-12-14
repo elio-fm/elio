@@ -1,3 +1,4 @@
+mod custom;
 mod goto;
 mod key_bindings;
 mod layout;
@@ -14,6 +15,7 @@ mod ui;
 use std::path::Path;
 
 pub(crate) use self::{
+    custom::{CustomAction, CustomActionMode, CustomConfig},
     goto::{BuiltinGoto, GotoConfig, GotoEntrySpec},
     key_bindings::{
         Action, ChooserKeyAction, KeyBindings, KeyContext, KeyList, normalize_caps_lock_character,
@@ -66,6 +68,18 @@ pub(crate) fn key_bindings() -> &'static KeyBindings {
 
 pub(crate) fn open() -> &'static OpenConfig {
     &loading::active_config().open
+}
+
+pub(crate) fn custom() -> &'static CustomConfig {
+    &loading::active_config().custom
+}
+
+/// Parses `config` and keeps its `[custom]` section for the rest of the test
+/// run, for code that expects the `'static` lifetime of the active config.
+#[cfg(test)]
+pub(crate) fn custom_config_for_test(config: &str) -> &'static CustomConfig {
+    let config = Config::from_str(config).expect("test config should parse");
+    Box::leak(Box::new(config.custom))
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]

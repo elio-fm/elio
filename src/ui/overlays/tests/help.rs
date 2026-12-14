@@ -205,3 +205,26 @@ scroll_preview_right = "B"
     assert_eq!(keys.key(&kb.scroll_preview_left), "A");
     assert_eq!(keys.key(&kb.scroll_preview_right), "B");
 }
+
+#[test]
+fn custom_actions_are_listed_by_name_with_their_keys() {
+    let config = crate::config::custom_config_for_test(
+        r#"
+[custom]
+actions = [
+  { name = "Play", keys = ["alt+v", "F9"], run = "mpv {targets}" },
+  { keys = "alt+u", run = "~/bin/dedupe.sh {targets}" },
+]
+"#,
+    );
+    let kb = KeyBindings::default();
+    let keys = HelpKeys::new(&kb, HelpMode::Normal);
+    let custom = custom_action_entries(&keys, &config.actions);
+
+    assert_eq!(
+        entry_key(&custom, "Play"),
+        config.actions[0].keys.to_string()
+    );
+    assert!(has_action(&custom, "dedupe.sh"));
+    assert!(custom_action_entries(&keys, &[]).is_empty());
+}

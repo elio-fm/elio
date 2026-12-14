@@ -681,6 +681,7 @@ pub(super) fn resolve_key_overrides(
         text_cursor_end: resolved(72),
         fuzzy_previous_result: resolved(73),
         fuzzy_next_result: resolved(74),
+        custom: Vec::new(),
     }
 }
 

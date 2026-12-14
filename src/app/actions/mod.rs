@@ -1,3 +1,4 @@
+pub(crate) mod custom_actions;
 mod directory;
 mod duplicate_finder;
 mod folder_sizes;

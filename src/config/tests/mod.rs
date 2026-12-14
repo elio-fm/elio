@@ -1,3 +1,4 @@
+mod custom;
 mod goto;
 mod layout;
 mod open;

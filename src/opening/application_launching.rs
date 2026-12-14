@@ -80,7 +80,9 @@ fn detached_spawn_with_deadline(
     Ok(())
 }
 
-fn prepare_detached_command(command: &mut Command) {
+/// Detaches `command` from elio's terminal: no standard I/O, and its own
+/// process group so terminal signals aimed at elio do not reach it.
+pub(crate) fn prepare_detached_command(command: &mut Command) {
     command.stdin(Stdio::null());
     command.stdout(Stdio::null());
     command.stderr(Stdio::null());
