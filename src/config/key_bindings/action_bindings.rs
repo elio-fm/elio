@@ -1,4 +1,3 @@
-use super::run_bindings::RunBinding;
 use super::{binding_parsing::KeysConfigOverride, binding_validation::resolve_key_overrides};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers};
 
@@ -67,8 +66,8 @@ pub(crate) enum Action {
     ScrollPreviewDown,
     TextCursor(KeyCode),
     FuzzyResult(KeyCode),
-    /// A `[keys] run` command, by index into `KeyBindings::run`.
-    Run(u16),
+    /// A `[custom] actions` entry, by index into `KeyBindings::custom`.
+    Custom(u16),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -459,7 +458,7 @@ impl std::fmt::Display for KeySpec {
 }
 
 /// One or more key bindings for a browser action.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct KeyList(pub(super) Vec<KeySpec>);
 
 impl KeyList {
@@ -614,8 +613,9 @@ pub(crate) struct KeyBindings {
     pub text_cursor_end: KeyList,
     pub fuzzy_previous_result: KeyList,
     pub fuzzy_next_result: KeyList,
-    /// `[keys] run` commands, resolved after the built-in actions.
-    pub run: Vec<RunBinding>,
+    /// Keys of the `[custom] actions` entries, in config order. Filled in
+    /// after the built-in actions are resolved.
+    pub custom: Vec<KeyList>,
 }
 
 impl KeyBindings {
@@ -632,8 +632,8 @@ impl KeyBindings {
     ) -> Option<Action> {
         self.find_action_for_key(key, context, false)
             .or_else(|| self.find_action_for_key(key, context, true))
-            .or_else(|| self.run_action_for_key(key, false))
-            .or_else(|| self.run_action_for_key(key, true))
+            .or_else(|| self.custom_action_for_key(key, false))
+            .or_else(|| self.custom_action_for_key(key, true))
     }
 
     fn find_action_for_key(

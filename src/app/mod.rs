@@ -10,9 +10,9 @@ mod state;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use self::actions::custom_actions;
 #[cfg(test)]
 pub(crate) use self::actions::open_with::FallbackOpenOutcome;
-pub(crate) use self::actions::run_command;
 #[cfg(test)]
 pub(crate) use self::directory_counts::DIRECTORY_ITEM_COUNT_IDLE_DELAY;
 #[cfg(test)]

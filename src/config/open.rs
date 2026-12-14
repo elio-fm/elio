@@ -118,18 +118,24 @@ impl OpenRule {
     }
 }
 
-fn parse_type_list(value: Option<&toml::Value>, field_name: &str) -> Option<Vec<OpenTargetType>> {
+pub(super) fn parse_type_list(
+    value: Option<&toml::Value>,
+    field_name: &str,
+) -> Option<Vec<OpenTargetType>> {
     parse_string_or_list(value, field_name, "type", OpenTargetType::parse)
 }
 
-fn parse_ext_list(value: Option<&toml::Value>, field_name: &str) -> Option<Vec<String>> {
+pub(super) fn parse_ext_list(value: Option<&toml::Value>, field_name: &str) -> Option<Vec<String>> {
     parse_string_or_list(value, field_name, "ext", |ext| {
         let ext = ext.trim().trim_start_matches('.').to_ascii_lowercase();
         (!ext.is_empty()).then_some(ext)
     })
 }
 
-fn parse_platform_list(value: Option<&toml::Value>, field_name: &str) -> Option<Vec<OpenPlatform>> {
+pub(super) fn parse_platform_list(
+    value: Option<&toml::Value>,
+    field_name: &str,
+) -> Option<Vec<OpenPlatform>> {
     parse_string_or_list(value, field_name, "platform", OpenPlatform::parse)
 }
 
@@ -180,7 +186,7 @@ fn parse_one<T>(
     Some(parsed)
 }
 
-fn parse_bool(value: Option<&toml::Value>, field_name: &str, key: &str) -> Option<bool> {
+pub(super) fn parse_bool(value: Option<&toml::Value>, field_name: &str, key: &str) -> Option<bool> {
     let Some(value) = value else {
         return Some(false);
     };

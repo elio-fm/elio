@@ -1,6 +1,6 @@
 use super::{
-    GotoConfig, KeyBindings, LayoutConfig, OpenConfig, PlacesConfig, PortalConfig, PreviewConfig,
-    TabsConfig, UiConfig,
+    CustomConfig, GotoConfig, KeyBindings, LayoutConfig, OpenConfig, PlacesConfig, PortalConfig,
+    PreviewConfig, TabsConfig, UiConfig,
 };
 #[cfg(unix)]
 use crate::elevated_session::InvocationContext;
@@ -22,6 +22,7 @@ pub(super) struct Config {
     pub(super) layout: LayoutConfig,
     pub(super) keys: KeyBindings,
     pub(super) open: OpenConfig,
+    pub(super) custom: CustomConfig,
     pub(super) portal: PortalConfig,
 }
 
@@ -35,6 +36,7 @@ struct ConfigFile {
     layout: Option<super::layout::LayoutConfigOverride>,
     keys: Option<super::key_bindings::KeysConfigOverride>,
     open: Option<super::open::OpenConfigOverride>,
+    custom: Option<super::custom::CustomConfigOverride>,
     portal: Option<super::portal::PortalConfigOverride>,
 }
 
@@ -174,6 +176,7 @@ impl Config {
             layout: LayoutConfig::default(),
             keys: KeyBindings::default(),
             open: OpenConfig::default(),
+            custom: CustomConfig::default(),
             portal: PortalConfig::default(),
         }
     }
@@ -207,6 +210,15 @@ impl Config {
         }
         if let Some(open) = parsed.open {
             resolved.open = OpenConfig::from_override(open, &resolved.open);
+        }
+        if let Some(custom) = parsed.custom {
+            resolved.custom = CustomConfig::from_override(custom, &resolved.keys);
+            resolved.keys.custom = resolved
+                .custom
+                .actions
+                .iter()
+                .map(|action| action.keys.clone())
+                .collect();
         }
         if let Some(portal) = parsed.portal {
             resolved.portal.apply_override(portal);

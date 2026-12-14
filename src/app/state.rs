@@ -156,7 +156,7 @@ pub(crate) enum PendingTerminalTask {
     ShellHere {
         cwd: PathBuf,
     },
-    /// A `[keys] run` command without `detach`, run in the suspended terminal.
+    /// A `[custom] actions` entry with `mode = "terminal"`.
     RunCommand {
         program: std::ffi::OsString,
         args: Vec<std::ffi::OsString>,
@@ -207,8 +207,9 @@ pub struct App {
     /// Set by features that need direct terminal control. The terminal runtime
     /// drains this, suspends the TUI, runs the task, then restores the TUI.
     pub(crate) pending_terminal_task: Option<PendingTerminalTask>,
-    /// Detached `[keys] run` commands that are still running.
-    pub(crate) custom_runs: super::actions::run_command::CustomRuns,
+    /// `[custom] actions` state: running background actions and an action
+    /// waiting for its working directory.
+    pub(crate) custom_runs: super::actions::custom_actions::CustomRuns,
 }
 
 impl App {

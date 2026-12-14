@@ -158,6 +158,14 @@ pub(in crate::ui) fn render_help_overlay(
             entries: tab_entries,
         },
     ];
+    let mut sections = sections;
+    let custom_entries = custom_action_entries(&keys, &crate::config::custom().actions);
+    if !custom_entries.is_empty() {
+        sections.push(HelpSection {
+            title: "Custom Actions",
+            entries: custom_entries,
+        });
+    }
 
     let normal_width = if area.width >= 92 {
         90
@@ -494,6 +502,18 @@ fn tab_entries(keys: &HelpKeys<'_>) -> Vec<HelpEntry> {
     .into_iter()
     .chain(tab_switch_entries(kb))
     .collect()
+}
+
+/// One entry per `[custom] actions` entry, with its name (or program).
+fn custom_action_entries(
+    keys: &HelpKeys<'_>,
+    actions: &'static [crate::config::CustomAction],
+) -> Vec<HelpEntry> {
+    entries(
+        actions
+            .iter()
+            .map(|action| keys.entry(keys.key(&action.keys), action.label.as_str())),
+    )
 }
 
 fn tab_switch_entries(kb: &KeyBindings) -> Vec<HelpEntry> {

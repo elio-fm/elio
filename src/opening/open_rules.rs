@@ -50,8 +50,18 @@ fn matching_rule(entry: &Entry, platform: OpenPlatform) -> Option<&'static OpenR
 
 fn rule_matches(rule: &OpenRule, entry: &Entry, platform: OpenPlatform) -> bool {
     (rule.platforms.is_empty() || rule.platforms.contains(&platform))
-        && (rule.exts.is_empty() || entry_ext_matches(entry, &rule.exts))
-        && (rule.types.is_empty() || entry_type_matches(entry, &rule.types))
+        && entry_matches_filters(entry, &rule.types, &rule.exts)
+}
+
+/// Whether `entry` passes `type` / `ext` matchers as used by `[open]` rules
+/// and `[custom]` actions. Empty matchers accept everything.
+pub(crate) fn entry_matches_filters(
+    entry: &Entry,
+    types: &[OpenTargetType],
+    exts: &[String],
+) -> bool {
+    (exts.is_empty() || entry_ext_matches(entry, exts))
+        && (types.is_empty() || entry_type_matches(entry, types))
 }
 
 fn entry_ext_matches(entry: &Entry, exts: &[String]) -> bool {

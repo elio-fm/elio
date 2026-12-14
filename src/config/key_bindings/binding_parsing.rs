@@ -89,8 +89,6 @@ pub(in crate::config) struct KeysConfigOverride {
     pub(super) scroll_preview_right: Option<KeyConfigOverride>,
     pub(super) scroll_preview_up: Option<KeyConfigOverride>,
     pub(super) scroll_preview_down: Option<KeyConfigOverride>,
-    /// Raw `[keys] run` list, validated entry by entry in `run_bindings`.
-    pub(super) run: Option<toml::Value>,
     #[serde(flatten)]
     pub(super) unknown: BTreeMap<String, toml::Value>,
 }

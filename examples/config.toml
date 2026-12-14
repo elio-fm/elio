@@ -112,6 +112,41 @@
 #   { ext = "pdf", command = "pdf-app.exe", platform = "windows" },
 #   # or: { ext = "pdf", command = 'C:\Program Files\App\app.exe', platform = "windows" },
 # ]
+
+# Custom actions: named external commands bound to keys, listed under
+# "Custom Actions" in help (?). No shell is involved: the command is split into
+# arguments first, then the placeholders are filled in, so file names never
+# need quoting. For pipes, ";" or redirection, call a script (or a shell such
+# as `sh -c` / `cmd /C`).
+#   {targets}   selected items (one argument each), or the focused item
+#   {target1}.. the N-th selected item, in selection order
+#   {focused}   the item under the cursor
+#   {cwd}       the folder being browsed
+# A leading "~" means the home directory.
+# mode = "background" (default): runs without terminal I/O while elio stays
+#   usable; "Running <program>…" shows in the status bar, a failure leaves its
+#   exit status there, and the folder is reloaded when it exits.
+# mode = "terminal": elio suspends and the command runs in this terminal.
+# mode = "detached": starts and forgets it, for GUI programs and new windows.
+# name: shown in help; defaults to the program's name.
+# workdir: where the command runs, as { path = "..." } or
+#   { command = "...", fallback = { path = "..." } }; defaults to the folder
+#   being browsed ({cwd} always stays the browsed folder).
+# type / ext / platform: like [open] rules. When a target doesn't match,
+#   nothing runs; actions for another platform are ignored.
+# clear_selection = true clears the selection once the action has started.
+# Keys used by a built-in action are skipped; unbind the action first.
+# Actions don't run while elio itself runs through sudo or doas.
+#
+# [custom]
+# actions = [
+#   { name = "Terminal here", keys = "alt+t", run = "foot -D {cwd}", mode = "detached" },
+#   { name = "Play", keys = "alt+v", run = "mpv {targets}", mode = "detached", type = ["video", "audio"] },
+#   { name = "Dedupe", keys = "alt+u", run = "~/bin/dedupe.sh {targets}", clear_selection = true },
+#   { name = "Build", keys = "alt+b", run = "make", mode = "terminal", workdir = { command = "git rev-parse --show-toplevel" } },
+#   # Windows: a new Windows Terminal tab in the current folder
+#   { name = "New tab", keys = "alt+n", run = 'wt.exe -w 0 new-tab -d "{cwd}" cmd.exe /K cls', mode = "detached", platform = "windows" },
+# ]
 #
 # Optional pane weights for the browser body. Values are relative: in
 # side-by-side layouts they control horizontal width, and when Preview stacks
@@ -247,28 +282,3 @@
 # scroll_preview_down  = ["J", "shift+down"]
 # scroll_preview_left  = ["H", "shift+left"]
 # scroll_preview_right = ["L", "shift+right"]
-#
-# Custom commands: bind keys to external programs or scripts.
-# No shell is involved: the command is split into arguments first, then the
-# placeholders are filled in, so file names never need quoting. For pipes,
-# ";" or redirection, call a script (or a shell such as `sh -c` / `cmd /C`).
-#   {cwd}      the folder being browsed
-#   {path}     selected items (one argument each), or the hovered item
-#   {path1}..  the N-th selected item, in selection order
-#   {hovered}  the item under the cursor
-# A leading "~" means the home directory.
-# detach = true starts the program in the background without its terminal
-# I/O, which suits GUI programs and ones that open their own window;
-# otherwise elio suspends, the command runs in this terminal, and the folder
-# is reloaded when it exits. "Running <program>…" shows while it runs, and a
-# failure leaves its exit status in the status bar.
-# clear_selection = true clears the selection once the command has started.
-# Keys used by a built-in action are skipped; unbind the action first.
-# Commands are not run while elio itself runs through sudo or doas.
-# run = [
-#   { key = "alt+t", command = "foot -D {cwd}", detach = true },
-#   { key = "alt+v", command = "mpv {path}", detach = true },
-#   { key = "alt+d", command = "~/bin/dedupe.sh {path}", clear_selection = true },
-#   # Windows: a new Windows Terminal tab in the current folder
-#   { key = "alt+n", command = 'wt.exe -w 0 new-tab -d "{cwd}" cmd.exe /K cls', detach = true },
-# ]

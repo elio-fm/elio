@@ -773,7 +773,7 @@ impl App {
                 });
                 self.status.clear();
             }
-            Action::Run(index) => self.run_custom_command(index),
+            Action::Custom(index) => self.run_custom_action(index),
             Action::Open => self.open_in_system()?,
             Action::OpenWith => self.open_open_with_overlay(),
             Action::OpenOrEnter => self.open_selected()?,
@@ -1137,7 +1137,7 @@ pub(super) fn fullscreen_preview_exits_then_dispatches(action: crate::config::Ac
             | Action::Open
             | Action::Zoxide
             | Action::ShellHere
-            | Action::Run(_)
+            | Action::Custom(_)
             | Action::Create
             | Action::Rename
             | Action::RenameInEditor

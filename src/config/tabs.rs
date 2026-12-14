@@ -77,7 +77,7 @@ impl TabsConfig {
 }
 
 impl NewTabDestination {
-    fn from_toml_value(value: &toml::Value, field_name: &str) -> Option<Self> {
+    pub(super) fn from_toml_value(value: &toml::Value, field_name: &str) -> Option<Self> {
         const FIELDS: &[&str] = &["path", "command", "fallback"];
 
         let toml::Value::Table(table) = value else {

@@ -117,6 +117,7 @@ pub(crate) struct GitStatusRequest {
 pub(crate) enum DestinationCommandRecipient {
     Goto,
     NewTab,
+    CustomAction,
 }
 
 #[derive(Clone, Debug)]

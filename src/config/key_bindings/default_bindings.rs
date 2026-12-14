@@ -118,7 +118,7 @@ impl Default for KeyBindings {
                 KeySpec::char('J'),
                 KeySpec::shift_named(NamedKey::Down),
             ]),
-            run: Vec::new(),
+            custom: Vec::new(),
         }
     }
 }

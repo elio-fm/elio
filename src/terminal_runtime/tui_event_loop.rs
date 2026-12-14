@@ -847,18 +847,19 @@ fn run_app(
                             terminal.backend_mut(),
                             crossterm::terminal::Clear(crossterm::terminal::ClearType::All),
                             crossterm::cursor::MoveTo(0, 0),
-                            crossterm::style::Print(crate::app::run_command::running_banner(
+                            crossterm::style::Print(crate::app::custom_actions::running_banner(
                                 &program
                             )),
                         )?;
                         let result =
-                            crate::app::run_command::run_in_terminal(&program, &args, &cwd);
+                            crate::app::custom_actions::run_in_terminal(&program, &args, &cwd);
                         resume_terminal(terminal, drainer, kitty_dnd)?;
                         app.invalidate_terminal_image_overlay_after_terminal_task();
                         input_reader.set_paused(false);
-                        refresh_after_shell(&mut app, &cwd);
+                        let browsed = app.file_browser.cwd.clone();
+                        refresh_after_shell(&mut app, &browsed);
                         if let Some(message) =
-                            crate::app::run_command::finished_message(&program, &result)
+                            crate::app::custom_actions::finished_message(&program, &result)
                         {
                             app.set_status_message(message);
                         }

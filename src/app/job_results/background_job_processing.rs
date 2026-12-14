@@ -45,6 +45,9 @@ impl App {
                     DestinationCommandRecipient::NewTab => {
                         self.apply_new_tab_command_job_result(build)
                     }
+                    DestinationCommandRecipient::CustomAction => {
+                        self.apply_custom_action_workdir_result(build)
+                    }
                 },
                 JobResult::PreviewLineCount(build) => {
                     self.apply_preview_line_count_job_result(build)

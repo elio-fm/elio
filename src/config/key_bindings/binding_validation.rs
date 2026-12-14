@@ -50,7 +50,6 @@ pub(super) fn resolve_key_overrides(
     defaults: &KeyBindings,
 ) -> KeyBindings {
     warn_unknown_key_actions(&overrides.unknown);
-    let run_override = overrides.run;
 
     let copy_to_clipboard = match (overrides.copy_to_clipboard, overrides.copy_path) {
         (Some(current), Some(_)) => {
@@ -605,7 +604,7 @@ pub(super) fn resolve_key_overrides(
 
     // Step 3: build from the resolved candidates (order matches `raw`).
     let resolved = |index: usize| candidates[index].0.clone();
-    let mut key_bindings = KeyBindings {
+    KeyBindings {
         choose,
         clear_selection: resolved(51),
         cancel: resolved(52),
@@ -682,10 +681,8 @@ pub(super) fn resolve_key_overrides(
         text_cursor_end: resolved(72),
         fuzzy_previous_result: resolved(73),
         fuzzy_next_result: resolved(74),
-        run: Vec::new(),
-    };
-    key_bindings.run = super::run_bindings::resolve_run_bindings(run_override, &key_bindings);
-    key_bindings
+        custom: Vec::new(),
+    }
 }
 
 pub(super) fn is_reserved_plain_char(c: char) -> bool {
