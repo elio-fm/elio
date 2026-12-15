@@ -838,7 +838,12 @@ fn run_app(
                         }
                         None
                     }
-                    PendingTerminalTask::RunCommand { program, args, cwd } => {
+                    PendingTerminalTask::RunCommand {
+                        program,
+                        args,
+                        cwd,
+                        completion,
+                    } => {
                         input_reader.set_paused(true);
                         // Stay on the alternate screen (cleared for the banner)
                         // so nothing lands in the shell's scrollback.
@@ -860,6 +865,7 @@ fn run_app(
                         refresh_after_shell(&mut app, &browsed);
                         if let Some(message) =
                             crate::app::custom_actions::finished_message(&program, &result)
+                                .or(completion)
                         {
                             app.set_status_message(message);
                         }

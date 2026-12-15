@@ -15,7 +15,7 @@ mod ui;
 use std::path::Path;
 
 pub(crate) use self::{
-    custom::{CustomAction, CustomActionMode, CustomConfig},
+    custom::{ChipColor, CustomAction, CustomActionMode, CustomChip, CustomConfig},
     goto::{BuiltinGoto, GotoConfig, GotoEntrySpec},
     key_bindings::{
         Action, ChooserKeyAction, KeyBindings, KeyContext, KeyList, normalize_caps_lock_character,

@@ -154,6 +154,8 @@ mod filters {
             workdir: None,
             types,
             exts: exts.iter().map(|ext| ext.to_string()).collect(),
+            chip: None,
+            completion: None,
         }
     }
 
@@ -204,6 +206,103 @@ mod filters {
         fs::create_dir_all(root.join("sub")).unwrap();
         assert_eq!(app.filter_mismatch(&folders, &paths(&["sub"])), None);
         assert!(app.filter_mismatch(&folders, &paths(&["a.png"])).is_some());
+
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+mod chips {
+    use crate::app::App;
+    use crate::config::CustomChip;
+    use std::process::ExitStatus;
+    use std::{fs, path::PathBuf};
+
+    fn chip(text: &str) -> CustomChip {
+        CustomChip {
+            text: text.to_string(),
+            color: None,
+            text_color: None,
+        }
+    }
+
+    fn exit_status(code: i32) -> ExitStatus {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            ExitStatus::from_raw(code << 8)
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::ExitStatusExt;
+            ExitStatus::from_raw(code as u32)
+        }
+    }
+
+    fn temp_app(label: &str) -> (App, PathBuf) {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("elio-custom-chips-{label}-{unique}"));
+        fs::create_dir_all(&root).unwrap();
+        (App::new_at(root.clone()).unwrap(), root)
+    }
+
+    #[test]
+    fn runs_with_a_chip_leave_the_running_label_and_share_one_chip() {
+        let (mut app, root) = temp_app("grouping");
+        let _a =
+            app.custom_runs
+                .push_running_for_test("convert.sh", Some(chip("Converting")), None);
+        let _b =
+            app.custom_runs
+                .push_running_for_test("convert.sh", Some(chip("Converting")), None);
+        let _c = app.custom_runs.push_running_for_test("mv", None, None);
+
+        let chips = app.custom_runs.chips();
+        assert_eq!(chips.len(), 1);
+        assert_eq!(chips[0].1, 2);
+        assert_eq!(
+            super::super::chip_label(chips[0].0, chips[0].1),
+            " Converting ×2 "
+        );
+        assert_eq!(
+            super::super::chip_label(&chip("Converting"), 1),
+            " Converting "
+        );
+        assert_eq!(app.status_with_custom_runs(), "Running mv…");
+
+        drop(app);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn success_shows_the_completion_and_failure_the_exit_status() {
+        let (mut app, root) = temp_app("completion");
+        let done = app.custom_runs.push_running_for_test(
+            "convert.sh",
+            Some(chip("Converting")),
+            Some("Conversion finished"),
+        );
+        done.send(Ok(exit_status(0))).unwrap();
+        assert!(app.process_custom_runs());
+        assert_eq!(app.status_message(), "Conversion finished");
+        assert!(app.custom_runs.chips().is_empty());
+
+        let done = app.custom_runs.push_running_for_test(
+            "convert.sh",
+            Some(chip("Converting")),
+            Some("Conversion finished"),
+        );
+        done.send(Ok(exit_status(3))).unwrap();
+        assert!(app.process_custom_runs());
+        assert!(
+            app.status_message().starts_with("convert.sh "),
+            "{}",
+            app.status_message()
+        );
+        assert_ne!(app.status_message(), "Conversion finished");
 
         drop(app);
         fs::remove_dir_all(root).unwrap();

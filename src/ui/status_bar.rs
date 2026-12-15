@@ -7,7 +7,7 @@ use crate::theme::Palette;
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Direction, Layout, Rect},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::Paragraph,
 };
@@ -153,6 +153,20 @@ pub(super) fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App, pa
                     .bg(color)
                     .fg(palette.chip_text)
                     .add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::raw("  "));
+        }
+
+        for (chip, count) in app.custom_runs.chips() {
+            let label = crate::app::custom_actions::chip_label(chip, count);
+            let width = helpers::display_width(&label) as u16 + 2;
+            if chips_width + width > sections[0].width {
+                break;
+            }
+            chips_width += width;
+            spans.push(Span::styled(
+                label,
+                custom_chip_style(chip, palette).add_modifier(Modifier::BOLD),
             ));
             spans.push(Span::raw("  "));
         }
@@ -409,6 +423,24 @@ pub(in crate::ui) fn compact_summary_parts(
             Some((part.field, text))
         })
         .collect()
+}
+
+/// Colors of a `[custom] actions` chip: its own colors, else the theme's
+/// progress colors. With only a background color, the text is black or white,
+/// whichever reads better on it.
+pub(in crate::ui) fn custom_chip_style(
+    chip: &crate::config::CustomChip,
+    palette: Palette,
+) -> Style {
+    let rgb = |color: crate::config::ChipColor| Color::Rgb(color.red, color.green, color.blue);
+    let background = chip.color.map_or(palette.progress_bar, rgb);
+    let text = match (chip.text_color, chip.color) {
+        (Some(text), _) => rgb(text),
+        (None, Some(background)) if background.prefers_dark_text() => Color::Black,
+        (None, Some(_)) => Color::White,
+        (None, None) => palette.chip_text,
+    };
+    Style::default().bg(background).fg(text)
 }
 
 fn render_local_filter_status(frame: &mut Frame<'_>, area: Rect, app: &App, palette: Palette) {
