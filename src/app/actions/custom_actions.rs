@@ -24,7 +24,7 @@ use crate::background_jobs::job_requests::{
     DestinationCommandRecipient, DestinationCommandRequest,
 };
 use crate::background_jobs::job_results::DestinationCommandBuild;
-use crate::config::{CustomAction, CustomActionMode, TabDestination};
+use crate::config::{CustomAction, CustomActionMode, CustomChip, TabDestination};
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -45,6 +45,10 @@ pub(crate) struct CustomRuns {
 struct RunningCommand {
     program: OsString,
     done: Receiver<io::Result<ExitStatus>>,
+    /// Shown instead of `Running <program>…` while it runs.
+    chip: Option<CustomChip>,
+    /// Status message after a successful run.
+    completion: Option<String>,
 }
 
 /// An action whose arguments are ready, waiting for its `workdir` command.
@@ -57,7 +61,54 @@ struct PendingWorkdir {
 
 impl CustomRuns {
     fn update_label(&mut self) {
-        self.label = running_label(self.running.iter().map(|run| program_label(&run.program)));
+        self.label = running_label(
+            self.running
+                .iter()
+                .filter(|run| run.chip.is_none())
+                .map(|run| program_label(&run.program)),
+        );
+    }
+
+    /// Registers a running background action whose exit the caller reports
+    /// through the returned sender.
+    #[cfg(test)]
+    pub(crate) fn push_running_for_test(
+        &mut self,
+        program: &str,
+        chip: Option<CustomChip>,
+        completion: Option<&str>,
+    ) -> mpsc::Sender<io::Result<ExitStatus>> {
+        let (sender, done) = mpsc::channel();
+        self.running.push(RunningCommand {
+            program: program.into(),
+            done,
+            chip,
+            completion: completion.map(str::to_string),
+        });
+        self.update_label();
+        sender
+    }
+
+    /// The chips of running actions, in start order, each with how many runs
+    /// share it.
+    pub(crate) fn chips(&self) -> Vec<(&CustomChip, usize)> {
+        let mut chips: Vec<(&CustomChip, usize)> = Vec::new();
+        for chip in self.running.iter().filter_map(|run| run.chip.as_ref()) {
+            match chips.iter_mut().find(|(known, _)| *known == chip) {
+                Some((_, count)) => *count += 1,
+                None => chips.push((chip, 1)),
+            }
+        }
+        chips
+    }
+}
+
+/// The text of a custom action chip: ` text ` or ` text ×N `.
+pub(crate) fn chip_label(chip: &CustomChip, count: usize) -> String {
+    if count > 1 {
+        format!(" {} ×{count} ", chip.text)
+    } else {
+        format!(" {} ", chip.text)
     }
 }
 
@@ -263,14 +314,18 @@ impl App {
                     program,
                     args: argv,
                     cwd: workdir,
+                    completion: action.completion.clone(),
                 });
                 Ok(())
             }
             CustomActionMode::Background => {
                 spawn_background(&program, &argv, &workdir).map(|done| {
-                    self.custom_runs
-                        .running
-                        .push(RunningCommand { program, done });
+                    self.custom_runs.running.push(RunningCommand {
+                        program,
+                        done,
+                        chip: action.chip.clone(),
+                        completion: action.completion.clone(),
+                    });
                     self.custom_runs.update_label();
                 })
             }
@@ -290,13 +345,15 @@ impl App {
     /// Collects background actions that exited. Returns whether any did.
     pub(crate) fn process_custom_runs(&mut self) -> bool {
         let mut finished = false;
-        let mut failures = Vec::new();
+        let mut messages = Vec::new();
         self.custom_runs
             .running
             .retain(|run| match run.done.try_recv() {
                 Ok(result) => {
                     finished = true;
-                    failures.extend(finished_message(&run.program, &result));
+                    messages.extend(
+                        finished_message(&run.program, &result).or_else(|| run.completion.clone()),
+                    );
                     false
                 }
                 Err(TryRecvError::Empty) => true,
@@ -309,7 +366,7 @@ impl App {
             return false;
         }
         self.custom_runs.update_label();
-        if let Some(message) = failures.pop() {
+        if let Some(message) = messages.pop() {
             self.status = message;
         }
         // The watcher usually catches the change already; this makes sure.

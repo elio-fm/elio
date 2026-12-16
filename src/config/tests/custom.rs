@@ -189,3 +189,109 @@ run = [{ key = "alt+v", command = "mpv {path}" }]
     assert!(config.custom.actions.is_empty());
     assert_eq!(config.keys.action_for_key(alt('v')), None);
 }
+
+#[test]
+fn chips_and_completion_parse_with_optional_colors() {
+    let config = parse(
+        r##"
+[custom]
+actions = [
+  { keys = "alt+a", run = "convert.sh {targets}", chip = { text = "Converting", color = "#cba6f7", text_color = "#1E1E2E" }, completion = "Conversion finished" },
+  { keys = "alt+b", run = "x", chip = { text = "Working" } },
+  { keys = "alt+c", run = "x", chip = { text = "Bad color", color = "purple" } },
+  { keys = "alt+e", run = "x", completion = "Done" },
+]
+"##,
+    );
+    let actions = &config.custom.actions;
+    assert_eq!(actions.len(), 4);
+
+    let chip = actions[0].chip.as_ref().expect("chip");
+    assert_eq!(chip.text, "Converting");
+    assert_eq!(
+        chip.color,
+        Some(ChipColor {
+            red: 0xcb,
+            green: 0xa6,
+            blue: 0xf7
+        })
+    );
+    assert_eq!(
+        chip.text_color,
+        Some(ChipColor {
+            red: 0x1e,
+            green: 0x1e,
+            blue: 0x2e
+        })
+    );
+    assert_eq!(
+        actions[0].completion.as_deref(),
+        Some("Conversion finished")
+    );
+
+    let plain = actions[1].chip.as_ref().expect("chip without colors");
+    assert_eq!((plain.color, plain.text_color), (None, None));
+
+    // An invalid color falls back to the default instead of dropping the action.
+    assert_eq!(actions[2].chip.as_ref().expect("chip").color, None);
+
+    assert!(actions[3].chip.is_none());
+    assert_eq!(actions[3].completion.as_deref(), Some("Done"));
+}
+
+#[test]
+fn chips_only_apply_to_tracked_modes() {
+    let config = parse(
+        r#"
+[custom]
+actions = [
+  { keys = "alt+a", run = "x", mode = "terminal", chip = { text = "Hidden" }, completion = "Back" },
+  { keys = "alt+b", run = "x", mode = "detached", chip = { text = "Untracked" }, completion = "Never" },
+]
+"#,
+    );
+    let actions = &config.custom.actions;
+    assert_eq!(
+        actions.len(),
+        2,
+        "unsupported options are ignored, not fatal"
+    );
+    assert!(actions[0].chip.is_none());
+    assert_eq!(actions[0].completion.as_deref(), Some("Back"));
+    assert!(actions[1].chip.is_none());
+    assert!(actions[1].completion.is_none());
+}
+
+#[test]
+fn malformed_chips_and_completions_skip_the_action() {
+    let config = parse(
+        r##"
+[custom]
+actions = [
+  { keys = "alt+a", run = "x", chip = { color = "#000000" } },
+  { keys = "alt+b", run = "x", chip = "Converting" },
+  { keys = "alt+c", run = "x", chip = { text = "x", colour = "#000000" } },
+  { keys = "alt+e", run = "x", completion = 3 },
+  { keys = "alt+g", run = "good" },
+]
+"##,
+    );
+    assert_eq!(config.custom.actions.len(), 1);
+    assert_eq!(config.custom.actions[0].run, "good");
+}
+
+#[test]
+fn chip_colors_pick_readable_text() {
+    let light = ChipColor {
+        red: 0xcb,
+        green: 0xa6,
+        blue: 0xf7,
+    };
+    let dark = ChipColor {
+        red: 0x1e,
+        green: 0x1e,
+        blue: 0x2e,
+    };
+    assert!(light.prefers_dark_text());
+    assert!(!dark.prefers_dark_text());
+}

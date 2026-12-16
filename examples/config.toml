@@ -135,6 +135,13 @@
 # type / ext / platform: like [open] rules. When a target doesn't match,
 #   nothing runs; actions for another platform are ignored.
 # clear_selection = true clears the selection once the action has started.
+# chip = { text = "...", color = "#rrggbb", text_color = "#rrggbb" }: a status
+#   bar chip shown instead of "Running <program>…" while a background action
+#   runs. Both colors are optional: without color the theme's progress colors
+#   are used; with only color the text is black or white, whichever reads
+#   better.
+# completion = "...": status message after a successful background or
+#   terminal run (a failure still shows its exit status).
 # Keys used by a built-in action are skipped; unbind the action first.
 # Actions don't run while elio itself runs through sudo or doas.
 #
@@ -143,6 +150,7 @@
 #   { name = "Terminal here", keys = "alt+t", run = "foot -D {cwd}", mode = "detached" },
 #   { name = "Play", keys = "alt+v", run = "mpv {targets}", mode = "detached", type = ["video", "audio"] },
 #   { name = "Dedupe", keys = "alt+u", run = "~/bin/dedupe.sh {targets}", clear_selection = true },
+#   { name = "Convert to AVI", keys = "alt+a", run = "~/bin/convert.sh {targets}", type = "video", chip = { text = "Converting", color = "#cba6f7" }, completion = "Conversion finished" },
 #   { name = "Build", keys = "alt+b", run = "make", mode = "terminal", workdir = { command = "git rev-parse --show-toplevel" } },
 #   # Windows: a new Windows Terminal tab in the current folder
 #   { name = "New tab", keys = "alt+n", run = 'wt.exe -w 0 new-tab -d "{cwd}" cmd.exe /K cls', mode = "detached", platform = "windows" },

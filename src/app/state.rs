@@ -161,6 +161,8 @@ pub(crate) enum PendingTerminalTask {
         program: std::ffi::OsString,
         args: Vec<std::ffi::OsString>,
         cwd: PathBuf,
+        /// Status message after a successful run.
+        completion: Option<String>,
     },
     Zoxide,
 }

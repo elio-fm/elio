@@ -510,3 +510,74 @@ mod statusbar_metadata {
         }
     }
 }
+
+// `[custom] actions` chips.
+#[test]
+fn custom_action_chips_render_with_their_colors_and_count() {
+    use crate::config::{ChipColor, CustomChip};
+    use ratatui::style::Color;
+
+    let root = temp_path("custom-chip");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("logo.png"), "png").unwrap();
+    let mut app = App::new_at(root.clone()).unwrap();
+    let chip = CustomChip {
+        text: "Converting".to_string(),
+        color: Some(ChipColor {
+            red: 0xcb,
+            green: 0xa6,
+            blue: 0xf7,
+        }),
+        text_color: None,
+    };
+    let _first = app
+        .custom_runs
+        .push_running_for_test("convert.sh", Some(chip.clone()), None);
+    let _second = app
+        .custom_runs
+        .push_running_for_test("convert.sh", Some(chip), None);
+
+    let buffer = render_footer(&app, 80);
+    let row = row_text(&buffer, 0);
+    assert!(row.starts_with(" Converting ×2   1/1  logo.png"), "{row:?}");
+    assert!(!row.contains("Running"), "{row:?}");
+    let cell = &buffer[(1, 0)];
+    assert_eq!(cell.bg, Color::Rgb(0xcb, 0xa6, 0xf7));
+    assert_eq!(cell.fg, Color::Black, "light background gets dark text");
+
+    drop(app);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn custom_chip_style_falls_back_to_theme_colors() {
+    use super::super::status_bar::custom_chip_style;
+    use crate::config::{ChipColor, CustomChip};
+    use ratatui::style::Color;
+
+    let palette = theme::palette();
+    let chip = |color, text_color| CustomChip {
+        text: "x".to_string(),
+        color,
+        text_color,
+    };
+    let dark = ChipColor {
+        red: 0x10,
+        green: 0x10,
+        blue: 0x20,
+    };
+
+    let default = custom_chip_style(&chip(None, None), palette);
+    assert_eq!(default.bg, Some(palette.progress_bar));
+    assert_eq!(default.fg, Some(palette.chip_text));
+
+    let on_dark = custom_chip_style(&chip(Some(dark), None), palette);
+    assert_eq!(on_dark.fg, Some(Color::White));
+
+    let explicit = custom_chip_style(&chip(Some(dark), Some(dark)), palette);
+    assert_eq!(explicit.fg, Some(Color::Rgb(0x10, 0x10, 0x20)));
+
+    let text_only = custom_chip_style(&chip(None, Some(dark)), palette);
+    assert_eq!(text_only.bg, Some(palette.progress_bar));
+    assert_eq!(text_only.fg, Some(Color::Rgb(0x10, 0x10, 0x20)));
+}

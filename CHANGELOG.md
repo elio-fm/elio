@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added `[ui] statusbar_metadata` to choose which details the status bar summary shows and in which order: position, name, size, modification time, `permissions` and `owner` (`user:group`) on Unix, and the Git branch. The default matches the current status bar, and `[]` hides the summary. ([#438])
 - Added `[custom] actions` to bind keys to named external commands or scripts, with `{targets}`, `{target1}`…, `{focused}`, and `{cwd}` placeholders, `terminal`, `background`, and `detached` modes, optional `type`, `ext`, and `platform` filters, a configurable `workdir`, and a Custom Actions section in help. ([#93], [#361])
+- Added `chip` and `completion` to `[custom] actions`: a status bar chip with configurable text, background and text colors while a background action runs, and a status message when it finishes successfully.
 
 ### Fixed
 
