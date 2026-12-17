@@ -46,6 +46,8 @@ pub(crate) struct QueuedPaste {
     pub(crate) paths: Vec<PathBuf>,
     pub(crate) op: ClipOp,
     pub(crate) origin: PasteOrigin,
+    /// Replace entries that already exist.
+    pub(crate) overwrite: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +57,8 @@ pub(crate) struct PasteRequest {
     pub(crate) paths: Vec<PathBuf>,
     pub(crate) op: ClipOp,
     pub(crate) origin: PasteOrigin,
+    /// Replace entries that already exist.
+    pub(crate) overwrite: bool,
 }
 
 pub(crate) struct PastePreparation {
@@ -181,6 +185,16 @@ impl FileOperationsState {
     /// Paste the clipboard contents into the current directory (async with
     /// progress reporting).
     pub(crate) fn prepare_paste(&mut self, cwd: &Path) -> PastePreparation {
+        self.prepare_clipboard_paste(cwd, false)
+    }
+
+    /// Like `prepare_paste`, but entries that already exist in `cwd` are
+    /// replaced instead of getting a `_N` suffix.
+    pub(crate) fn prepare_paste_force(&mut self, cwd: &Path) -> PastePreparation {
+        self.prepare_clipboard_paste(cwd, true)
+    }
+
+    fn prepare_clipboard_paste(&mut self, cwd: &Path, overwrite: bool) -> PastePreparation {
         if self.paste_progress.is_some() && self.clipboard.is_none() {
             return PastePreparation {
                 request: None,
@@ -190,7 +204,7 @@ impl FileOperationsState {
             };
         }
 
-        let Some(request) = self.take_clipboard_paste(cwd) else {
+        let Some(request) = self.take_clipboard_paste(cwd, overwrite) else {
             return PastePreparation {
                 request: None,
                 status: Some("Nothing to paste".to_string()),
@@ -296,6 +310,7 @@ impl FileOperationsState {
             paths,
             op,
             origin: kind.origin(),
+            overwrite: false,
         };
         if paste_would_copy_directory_into_itself(&request) {
             return ImportedPathPreparation {
@@ -331,7 +346,7 @@ impl FileOperationsState {
         Some(self.start_paste_request(request))
     }
 
-    fn take_clipboard_paste(&mut self, cwd: &Path) -> Option<QueuedPaste> {
+    fn take_clipboard_paste(&mut self, cwd: &Path, overwrite: bool) -> Option<QueuedPaste> {
         let clipboard = self.clipboard.take()?;
         if clipboard.paths.is_empty() {
             return None;
@@ -341,6 +356,7 @@ impl FileOperationsState {
             paths: clipboard.paths,
             op: clipboard.op,
             origin: PasteOrigin::Clipboard,
+            overwrite,
         })
     }
 
@@ -360,6 +376,7 @@ impl FileOperationsState {
             paths: request.paths,
             op: request.op,
             origin: request.origin,
+            overwrite: request.overwrite,
         }
     }
 }

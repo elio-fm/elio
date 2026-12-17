@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `[custom] actions` to bind keys to named external commands or scripts, with `{targets}`, `{target1}`…, `{focused}`, and `{cwd}` placeholders, `terminal`, `background`, and `detached` modes, optional `type`, `ext`, and `platform` filters, a configurable `workdir`, and a Custom Actions section in help. ([#93], [#361])
 - Added `chip` and `completion` to `[custom] actions`: a status bar chip with configurable text, background and text colors while a background action runs, and a status message when it finishes successfully.
 - Added image preview support for Rex. ([#440])
+- Added the `paste_force` key action (unbound by default): it pastes yanked or cut items like `paste`, but replaces items that already exist instead of adding a `_N` suffix. Files are overwritten, folders are merged, and an item of a different kind is replaced. A copy into the item's own folder still gets a `_N` suffix. ([#430])
 
 ### Fixed
 
@@ -476,6 +477,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#440]: https://github.com/elio-fm/elio/issues/440
 [#438]: https://github.com/elio-fm/elio/issues/438
 [#432]: https://github.com/elio-fm/elio/issues/432
+[#430]: https://github.com/elio-fm/elio/discussions/430
 [#426]: https://github.com/elio-fm/elio/issues/426
 [#421]: https://github.com/elio-fm/elio/pull/421
 [#420]: https://github.com/elio-fm/elio/discussions/420

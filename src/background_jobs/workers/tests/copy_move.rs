@@ -116,3 +116,184 @@ fn copy_recursive_for_move_keeps_symlinks_and_folder_permissions() {
     assert_eq!(mode & 0o777, 0o700);
     fs::remove_dir_all(&root).expect("failed to remove temp root");
 }
+
+// `paste_force`: pasting over entries that already exist.
+
+fn force_request(dest_dir: &Path, paths: Vec<PathBuf>, op: ClipOp) -> PasteRequest {
+    PasteRequest {
+        token: 1,
+        dest_dir: dest_dir.to_path_buf(),
+        paths,
+        op,
+        origin: PasteOrigin::Clipboard,
+        overwrite: true,
+    }
+}
+
+fn run_force(request: &PasteRequest) -> (usize, Vec<String>, Vec<PathBuf>) {
+    let (tx, _rx) = mpsc::channel();
+    let (completed, _, errors, _, destinations) =
+        run_paste(request, &tx, &AtomicBool::new(false), &AtomicU64::new(0));
+    (completed, errors, destinations)
+}
+
+#[test]
+fn paste_force_copy_replaces_existing_file() {
+    let root = temp_path("force-copy-file");
+    let (src_dir, dest_dir) = (root.join("src"), root.join("dest"));
+    fs::create_dir_all(&src_dir).expect("failed to create source dir");
+    fs::create_dir_all(&dest_dir).expect("failed to create dest dir");
+    fs::write(src_dir.join("a.txt"), "new").expect("failed to write source");
+    fs::write(dest_dir.join("a.txt"), "old contents").expect("failed to write dest");
+
+    let request = force_request(&dest_dir, vec![src_dir.join("a.txt")], ClipOp::Yank);
+    let (completed, errors, destinations) = run_force(&request);
+
+    assert_eq!((completed, errors.len()), (1, 0), "errors: {errors:?}");
+    assert_eq!(destinations, vec![dest_dir.join("a.txt")]);
+    assert_eq!(fs::read_to_string(dest_dir.join("a.txt")).unwrap(), "new");
+    assert!(!dest_dir.join("a_1.txt").exists());
+    assert!(src_dir.join("a.txt").exists());
+    fs::remove_dir_all(&root).expect("failed to remove temp root");
+}
+
+#[test]
+fn paste_force_move_replaces_existing_file() {
+    let root = temp_path("force-move-file");
+    let (src_dir, dest_dir) = (root.join("src"), root.join("dest"));
+    fs::create_dir_all(&src_dir).expect("failed to create source dir");
+    fs::create_dir_all(&dest_dir).expect("failed to create dest dir");
+    fs::write(src_dir.join("a.txt"), "new").expect("failed to write source");
+    fs::write(dest_dir.join("a.txt"), "old").expect("failed to write dest");
+
+    let request = force_request(&dest_dir, vec![src_dir.join("a.txt")], ClipOp::Cut);
+    let (completed, errors, _) = run_force(&request);
+
+    assert_eq!((completed, errors.len()), (1, 0), "errors: {errors:?}");
+    assert_eq!(fs::read_to_string(dest_dir.join("a.txt")).unwrap(), "new");
+    assert!(!src_dir.join("a.txt").exists());
+    fs::remove_dir_all(&root).expect("failed to remove temp root");
+}
+
+#[test]
+fn paste_force_merges_folders() {
+    for op in [ClipOp::Yank, ClipOp::Cut] {
+        let root = temp_path(&format!("force-merge-{op:?}"));
+        let (src_dir, dest_dir) = (root.join("src"), root.join("dest"));
+        fs::create_dir_all(src_dir.join("dir/sub")).expect("failed to create source tree");
+        fs::create_dir_all(dest_dir.join("dir/sub")).expect("failed to create dest tree");
+        fs::write(src_dir.join("dir/sub/same.txt"), "new").expect("failed to write source");
+        fs::write(src_dir.join("dir/added.txt"), "added").expect("failed to write source");
+        fs::write(dest_dir.join("dir/sub/same.txt"), "old").expect("failed to write dest");
+        fs::write(dest_dir.join("dir/kept.txt"), "kept").expect("failed to write dest");
+
+        let request = force_request(&dest_dir, vec![src_dir.join("dir")], op);
+        let (completed, errors, _) = run_force(&request);
+
+        assert_eq!(
+            (completed, errors.len()),
+            (1, 0),
+            "{op:?} errors: {errors:?}"
+        );
+        let read = |path: &str| fs::read_to_string(dest_dir.join(path)).unwrap();
+        assert_eq!(read("dir/sub/same.txt"), "new");
+        assert_eq!(read("dir/added.txt"), "added");
+        assert_eq!(read("dir/kept.txt"), "kept");
+        assert_eq!(src_dir.join("dir").exists(), op == ClipOp::Yank);
+        fs::remove_dir_all(&root).expect("failed to remove temp root");
+    }
+}
+
+#[test]
+fn paste_force_replaces_entry_of_other_kind() {
+    let root = temp_path("force-kind");
+    let (src_dir, dest_dir) = (root.join("src"), root.join("dest"));
+    fs::create_dir_all(src_dir.join("folder")).expect("failed to create source dir");
+    fs::create_dir_all(dest_dir.join("file")).expect("failed to create dest dir");
+    fs::write(src_dir.join("folder/inner.txt"), "inner").expect("failed to write source");
+    fs::write(src_dir.join("file"), "file").expect("failed to write source");
+    fs::write(dest_dir.join("folder"), "in the way").expect("failed to write dest");
+
+    let paths = vec![src_dir.join("folder"), src_dir.join("file")];
+    let (completed, errors, _) = run_force(&force_request(&dest_dir, paths, ClipOp::Yank));
+
+    assert_eq!((completed, errors.len()), (2, 0), "errors: {errors:?}");
+    assert!(dest_dir.join("folder/inner.txt").is_file());
+    assert_eq!(fs::read_to_string(dest_dir.join("file")).unwrap(), "file");
+    fs::remove_dir_all(&root).expect("failed to remove temp root");
+}
+
+#[test]
+fn paste_force_copy_into_own_folder_makes_a_copy() {
+    let dir = temp_path("force-same-dir");
+    fs::create_dir_all(&dir).expect("failed to create temp dir");
+    fs::write(dir.join("a.txt"), "data").expect("failed to write source");
+
+    let (completed, errors, _) =
+        run_force(&force_request(&dir, vec![dir.join("a.txt")], ClipOp::Yank));
+
+    assert_eq!((completed, errors.len()), (1, 0), "errors: {errors:?}");
+    assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "data");
+    assert_eq!(fs::read_to_string(dir.join("a_1.txt")).unwrap(), "data");
+    fs::remove_dir_all(&dir).expect("failed to remove temp dir");
+}
+
+#[cfg(unix)]
+#[test]
+fn paste_force_refuses_to_replace_a_hard_link_to_the_source() {
+    let root = temp_path("force-hard-link");
+    let (src_dir, dest_dir) = (root.join("src"), root.join("dest"));
+    fs::create_dir_all(&src_dir).expect("failed to create source dir");
+    fs::create_dir_all(&dest_dir).expect("failed to create dest dir");
+    fs::write(src_dir.join("a.txt"), "data").expect("failed to write source");
+    fs::hard_link(src_dir.join("a.txt"), dest_dir.join("a.txt")).expect("failed to link");
+
+    let (completed, errors, _) = run_force(&force_request(
+        &dest_dir,
+        vec![src_dir.join("a.txt")],
+        ClipOp::Yank,
+    ));
+
+    assert_eq!(completed, 0);
+    assert!(errors[0].contains("is the same file"), "errors: {errors:?}");
+    assert_eq!(fs::read_to_string(src_dir.join("a.txt")).unwrap(), "data");
+    fs::remove_dir_all(&root).expect("failed to remove temp root");
+}
+
+#[test]
+fn paste_force_refuses_to_replace_a_folder_holding_the_source() {
+    let root = temp_path("force-ancestor");
+    fs::create_dir_all(root.join("x")).expect("failed to create dir");
+    fs::write(root.join("x/x"), "data").expect("failed to write source");
+
+    let (completed, errors, _) =
+        run_force(&force_request(&root, vec![root.join("x/x")], ClipOp::Cut));
+
+    assert_eq!(completed, 0);
+    assert!(errors[0].contains("contains it"), "errors: {errors:?}");
+    assert_eq!(fs::read_to_string(root.join("x/x")).unwrap(), "data");
+    fs::remove_dir_all(&root).expect("failed to remove temp root");
+}
+
+#[cfg(unix)]
+#[test]
+fn paste_force_copy_for_move_keeps_symlinks_when_merging_folders() {
+    use std::os::unix::fs::symlink;
+
+    let root = temp_path("force-move-links");
+    let (source, dest) = (root.join("source"), root.join("dest"));
+    fs::create_dir_all(&source).expect("failed to create source dir");
+    fs::create_dir_all(&dest).expect("failed to create dest dir");
+    fs::write(source.join("real.txt"), "data").expect("failed to write source file");
+    symlink("real.txt", source.join("link")).expect("failed to create symlink");
+    fs::write(dest.join("link"), "in the way").expect("failed to write dest file");
+
+    copy_overwriting(&source, &dest, true).expect("copy should succeed");
+
+    assert_eq!(
+        fs::read_link(dest.join("link")).expect("link should stay a symlink"),
+        PathBuf::from("real.txt")
+    );
+    assert_eq!(fs::read_to_string(dest.join("real.txt")).unwrap(), "data");
+    fs::remove_dir_all(&root).expect("failed to remove temp root");
+}
