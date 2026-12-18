@@ -31,6 +31,7 @@ pub(crate) enum TerminalIdentity {
     Kitty,
     Ghostty,
     Rio,
+    Rex,
     Warp,
     WezTerm,
     ITerm2,
@@ -49,7 +50,7 @@ pub(crate) enum TerminalIdentity {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ImageProtocol {
     /// Kitty Graphics Protocol (APC `\x1b_G…\x1b\\`) using the Unicode
-    /// placeholder extension. Used by Kitty, Ghostty, and Rio.
+    /// placeholder extension. Used by Kitty, Ghostty, Rio, and Rex.
     KittyGraphics,
     /// Direct-placement variant of the Kitty Graphics Protocol: same APC wire
     /// format, but without the Unicode placeholder extension. Images are
