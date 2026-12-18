@@ -89,6 +89,11 @@ fn classify_from_env(env_lookup: &impl Fn(&str) -> Option<String>) -> TerminalId
         TerminalIdentity::WezTerm
     } else if matches!(term.as_str(), "rio" | "xterm-rio") || term_program == "rio" {
         TerminalIdentity::Rio
+    } else if term_program == "rex" {
+        // Rex keeps TERM xterm-compatible and identifies itself only through
+        // TERM_PROGRAM. It is built on libghostty and renders Kitty graphics
+        // with Unicode placeholders.
+        TerminalIdentity::Rex
     } else if term_program.contains("warp") || env_lookup("WARP_SESSION_ID").is_some() {
         TerminalIdentity::Warp
     } else if term_program == "iterm.app" {
@@ -153,6 +158,8 @@ fn classify_tmux_recovered_identity(
         Some(TerminalIdentity::WezTerm)
     } else if matches!(term.as_str(), "rio" | "xterm-rio") || term_program == "rio" {
         Some(TerminalIdentity::Rio)
+    } else if term_program == "rex" {
+        Some(TerminalIdentity::Rex)
     } else if term_program.contains("warp") || warp_session_id_set {
         Some(TerminalIdentity::Warp)
     } else if term_program == "iterm.app" {
@@ -320,8 +327,11 @@ fn select_image_protocol_with_multiplexer(
     match identity {
         // Zellij currently implements Kitty graphics, but not Unicode placeholders.
         // If Zellij later adds placeholder support, remove this block to let
-        // Kitty/Ghostty/Rio inside Zellij fall through to `KittyGraphics`.
-        TerminalIdentity::Kitty | TerminalIdentity::Ghostty | TerminalIdentity::Rio
+        // Kitty/Ghostty/Rio/Rex inside Zellij fall through to `KittyGraphics`.
+        TerminalIdentity::Kitty
+        | TerminalIdentity::Ghostty
+        | TerminalIdentity::Rio
+        | TerminalIdentity::Rex
             if in_zellij =>
         {
             ImageProtocol::KittyDirectGraphics
@@ -332,6 +342,7 @@ fn select_image_protocol_with_multiplexer(
         TerminalIdentity::Kitty => ImageProtocol::KittyGraphics,
         TerminalIdentity::Ghostty => ImageProtocol::KittyGraphics,
         TerminalIdentity::Rio => ImageProtocol::KittyGraphics,
+        TerminalIdentity::Rex => ImageProtocol::KittyGraphics,
         // Warp supports direct Kitty graphics, but not Unicode placeholders.
         // Use Kitty direct placement instead of elio's `KittyGraphics` path.
         TerminalIdentity::Warp => ImageProtocol::KittyDirectGraphics,

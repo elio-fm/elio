@@ -114,6 +114,79 @@ fn rio_identifiers_require_exact_names() {
 }
 
 #[test]
+fn rex_term_program_takes_precedence_over_inherited_kitty_marker() {
+    for value in ["rex", "Rex"] {
+        let lookup = |name: &str| match name {
+            "TERM" => Some("xterm-256color".to_string()),
+            "TERM_PROGRAM" => Some(value.to_string()),
+            "KITTY_WINDOW_ID" => Some("stale".to_string()),
+            _ => None,
+        };
+        assert_eq!(classify_from_env(&lookup), TerminalIdentity::Rex);
+        assert_eq!(
+            classify_supported_tmux_env(&lookup),
+            Some(TerminalIdentity::Rex)
+        );
+    }
+}
+
+#[test]
+fn rex_requires_its_exact_term_program_marker() {
+    for value in ["rexx", "t-rex", "rex-terminal"] {
+        let lookup = |name: &str| (name == "TERM_PROGRAM").then(|| value.to_string());
+        assert_eq!(classify_from_env(&lookup), TerminalIdentity::Other);
+        assert_eq!(classify_supported_tmux_env(&lookup), None);
+    }
+    // Rex keeps TERM xterm-compatible, so TERM alone never identifies it.
+    let lookup = |name: &str| (name == "TERM").then(|| "rex".to_string());
+    assert_eq!(classify_from_env(&lookup), TerminalIdentity::Other);
+}
+
+#[test]
+fn detect_terminal_identity_recovers_rex_from_tmux_client_env() {
+    let pane_env = |name: &str| match name {
+        "TMUX" => Some("/tmp/tmux-1000/default,123,4".to_string()),
+        "TERM" => Some("tmux-256color".to_string()),
+        "TERM_PROGRAM" => Some("tmux".to_string()),
+        "KITTY_WINDOW_ID" => Some("stale".to_string()),
+        _ => None,
+    };
+    let rex_env = |name: &str| match name {
+        "TERM" => Some("xterm-256color".to_string()),
+        "TERM_PROGRAM" => Some("rex".to_string()),
+        _ => None,
+    };
+    let live = detect_terminal_identity_with(
+        pane_env,
+        || Some("xterm-256color".to_string()),
+        rex_env,
+        no_tmux_env_lookup,
+    );
+    let session = detect_terminal_identity_with(
+        pane_env,
+        || Some("xterm-256color".to_string()),
+        no_tmux_env_lookup,
+        rex_env,
+    );
+    assert_eq!(live, TerminalIdentity::Rex);
+    assert_eq!(session, TerminalIdentity::Rex);
+}
+
+#[test]
+fn rex_uses_kitty_graphics_and_direct_placement_inside_zellij() {
+    for override_enabled in [false, true] {
+        assert_eq!(
+            select_image_protocol_with_zellij(TerminalIdentity::Rex, override_enabled, false),
+            ImageProtocol::KittyGraphics
+        );
+        assert_eq!(
+            select_image_protocol_with_zellij(TerminalIdentity::Rex, override_enabled, true),
+            ImageProtocol::KittyDirectGraphics
+        );
+    }
+}
+
+#[test]
 fn contour_requires_its_exact_term_program_marker() {
     for value in ["contour", "CONTOUR"] {
         let lookup = |name: &str| (name == "TERM_PROGRAM").then(|| value.to_string());

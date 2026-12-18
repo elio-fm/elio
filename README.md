@@ -110,6 +110,7 @@ cargo install elio
 | [Kitty](https://sw.kovidgoyal.net/kitty/) | Kitty Graphics Protocol | ✓ Auto-detected |
 | [Ghostty](https://ghostty.org/) | Kitty Graphics Protocol | ✓ Auto-detected |
 | [Rio](https://rioterm.com/) | Kitty Graphics Protocol | ✓ Auto-detected |
+| [Rex](https://superlogical.com/rex) | Kitty Graphics Protocol | ✓ Auto-detected |
 | [Warp](https://www.warp.dev/) | Kitty direct-placement protocol | ✓ Auto-detected |
 | [Konsole](https://konsole.kde.org/) | Kitty direct-placement protocol | ✓ Auto-detected |
 | [WezTerm](https://wezfurlong.org/wezterm/) | iTerm2 Inline Protocol | ✓ Auto-detected |
