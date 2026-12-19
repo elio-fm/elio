@@ -428,8 +428,9 @@ fn copy_recursive(src: &Path, dest: &Path, keep_symlinks: bool) -> anyhow::Resul
 }
 
 /// Copies `src` to `dest`, replacing what is there.
-/// A folder merges into an existing folder, a file overwrites an existing
-/// file in place, and anything else in the way is removed first.
+/// A folder merges into an existing folder. Anything else is copied next to
+/// `dest` first and only then put in its place, so a failed copy leaves the
+/// existing entry untouched.
 /// `keep_symlinks` is as for `copy_recursive`: set when the copy is a move.
 fn copy_overwriting(src: &Path, dest: &Path, keep_symlinks: bool) -> anyhow::Result<()> {
     let Ok(existing) = fs::symlink_metadata(dest) else {
@@ -456,16 +457,26 @@ fn copy_overwriting(src: &Path, dest: &Path, keep_symlinks: bool) -> anyhow::Res
         }
         return Ok(());
     }
-    if source.is_file() && existing.is_file() && fs::copy(src, dest).is_ok() {
-        return Ok(());
+    let staged = temp_sibling(dest);
+    let result = copy_recursive(src, &staged, keep_symlinks).and_then(|()| {
+        if src_is_dir || existing.is_dir() {
+            replace_entry(dest, |dest| Ok(fs::rename(&staged, dest)?))
+        } else {
+            // Renaming over a file or link replaces it atomically.
+            fs::rename(&staged, dest)
+                .map_err(|e| anyhow::anyhow!("Cannot replace \"{}\": {e}", dest.display()))
+        }
+    });
+    if result.is_err() {
+        discard(&staged);
     }
-    remove_entry(dest, &existing)?;
-    copy_recursive(src, dest, keep_symlinks)
+    result
 }
 
 /// Moves `src` to `dest`, replacing what is there.
-/// A folder merges into an existing folder; otherwise the entry in the way is
-/// replaced (renaming over a file or link replaces it atomically).
+/// A folder merges into an existing folder. Renaming over a file or link
+/// replaces it atomically; a folder on either side is swapped with
+/// `replace_entry`, so a failed move leaves the existing entry in place.
 fn move_overwriting(src: &Path, dest: &Path) -> anyhow::Result<()> {
     let Ok(existing) = fs::symlink_metadata(dest) else {
         return move_entry(src, dest);
@@ -488,26 +499,103 @@ fn move_overwriting(src: &Path, dest: &Path) -> anyhow::Result<()> {
             .map_err(|e| anyhow::anyhow!("Cannot remove \"{}\": {e}", src.display()));
     }
     if source.is_dir() || existing.is_dir() {
-        remove_entry(dest, &existing)?;
+        let mut copied = false;
+        replace_entry(dest, |dest| {
+            copied = rename_or_copy(src, dest)?;
+            Ok(())
+        })?;
+        // The source goes only after the replacement is complete.
+        return if copied { remove_source(src) } else { Ok(()) };
     }
     move_entry(src, dest)
 }
 
-/// Renames `src` to `dest`, falling back to copy and delete across devices;
-/// the copy keeps symbolic links and folder permissions, as a plain move does.
+/// Renames `src` to `dest`, falling back to copy and delete across devices.
 fn move_entry(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    if rename_or_copy(src, dest)? {
+        remove_source(src)?;
+    }
+    Ok(())
+}
+
+/// Renames `src` to `dest`, or copies it across devices; the copy keeps
+/// symbolic links and folder permissions, as a plain move does. Returns
+/// whether it was copied, in which case the source is still there.
+fn rename_or_copy(src: &Path, dest: &Path) -> anyhow::Result<bool> {
     match fs::rename(src, dest) {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(false),
         Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
             copy_overwriting(src, dest, true)?;
-            let del = if fs::symlink_metadata(src).is_ok_and(|meta| meta.is_dir()) {
-                fs::remove_dir_all(src)
-            } else {
-                fs::remove_file(src)
-            };
-            del.map_err(|e| anyhow::anyhow!("copied, but the source could not be removed: {e}"))
+            Ok(true)
         }
         Err(e) => Err(e.into()),
+    }
+}
+
+fn remove_source(src: &Path) -> anyhow::Result<()> {
+    let del = if fs::symlink_metadata(src).is_ok_and(|meta| meta.is_dir()) {
+        fs::remove_dir_all(src)
+    } else {
+        fs::remove_file(src)
+    };
+    del.map_err(|e| anyhow::anyhow!("copied, but the source could not be removed: {e}"))
+}
+
+/// Puts a new entry at `dest` with `place`. The existing entry is renamed
+/// aside first, removed once `place` succeeds, and put back if it fails.
+fn replace_entry(
+    dest: &Path,
+    place: impl FnOnce(&Path) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let aside = temp_sibling(dest);
+    fs::rename(dest, &aside)
+        .map_err(|e| anyhow::anyhow!("Cannot replace \"{}\": {e}", dest.display()))?;
+    if let Err(e) = place(dest) {
+        discard(dest);
+        return match fs::rename(&aside, dest) {
+            Ok(()) => Err(e),
+            Err(restore) => Err(anyhow::anyhow!(
+                "{e}; the original item is kept as \"{}\": {restore}",
+                aside.display()
+            )),
+        };
+    }
+    let removed = if fs::symlink_metadata(&aside).is_ok_and(|meta| meta.is_dir()) {
+        fs::remove_dir_all(&aside)
+    } else {
+        fs::remove_file(&aside)
+    };
+    removed.map_err(|e| {
+        anyhow::anyhow!(
+            "replaced, but the old item \"{}\" could not be removed: {e}",
+            aside.display()
+        )
+    })
+}
+
+/// A free hidden name next to `path`, for staging a copy or setting an entry
+/// aside on the same filesystem.
+fn temp_sibling(path: &Path) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    (0u32..)
+        .map(|attempt| {
+            parent.join(format!(
+                ".elio-paste-{}-{nanos}-{attempt}",
+                std::process::id()
+            ))
+        })
+        .find(|candidate| !path_entry_exists(candidate))
+        .expect("an unused temporary name")
+}
+
+/// Removes a partial entry left by a failed copy or move, if there is one.
+fn discard(path: &Path) {
+    if let Ok(metadata) = fs::symlink_metadata(path) {
+        let _ = remove_entry(path, &metadata);
     }
 }
 
@@ -533,9 +621,10 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-#[cfg(not(unix))]
+/// Compares volume serial number and file index, so hard links match too.
+#[cfg(windows)]
 fn same_file(a: &Path, b: &Path) -> bool {
-    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+    ::same_file::is_same_file(a, b).unwrap_or(false)
 }
 
 fn remove_entry(path: &Path, metadata: &fs::Metadata) -> anyhow::Result<()> {

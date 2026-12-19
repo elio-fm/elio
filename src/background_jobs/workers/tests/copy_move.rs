@@ -297,3 +297,81 @@ fn paste_force_copy_for_move_keeps_symlinks_when_merging_folders() {
     assert_eq!(fs::read_to_string(dest.join("real.txt")).unwrap(), "data");
     fs::remove_dir_all(&root).expect("failed to remove temp root");
 }
+
+fn leftover_temp_names(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir)
+        .expect("failed to read dir")
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.starts_with(".elio-paste-"))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn paste_force_failed_copy_keeps_existing_entry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // (source is a folder, existing entry is a folder)
+    for (src_is_dir, dest_is_dir) in [(false, false), (true, false), (false, true)] {
+        let root = temp_path(&format!("force-fail-{src_is_dir}-{dest_is_dir}"));
+        let (src_dir, dest_dir) = (root.join("src"), root.join("dest"));
+        fs::create_dir_all(&src_dir).expect("failed to create source dir");
+        fs::create_dir_all(&dest_dir).expect("failed to create dest dir");
+        let src = src_dir.join("item");
+        // An unreadable file makes the copy fail: the source itself, or a
+        // file inside a source folder after a readable one was copied.
+        let unreadable = if src_is_dir {
+            fs::create_dir(&src).expect("failed to create source folder");
+            fs::write(src.join("a.txt"), "copied first").expect("failed to write source");
+            src.join("b.txt")
+        } else {
+            src.clone()
+        };
+        fs::write(&unreadable, "new").expect("failed to write source");
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000))
+            .expect("failed to make source unreadable");
+        if fs::read(&unreadable).is_ok() {
+            // Running with privileges that ignore file modes.
+            fs::remove_dir_all(&root).expect("failed to remove temp root");
+            return;
+        }
+        let existing = dest_dir.join("item");
+        let existing_file = if dest_is_dir {
+            fs::create_dir(&existing).expect("failed to create dest folder");
+            existing.join("old.txt")
+        } else {
+            existing.clone()
+        };
+        fs::write(&existing_file, "old").expect("failed to write dest");
+
+        let request = force_request(&dest_dir, vec![src], ClipOp::Yank);
+        let (completed, errors, _) = run_force(&request);
+
+        let case = format!("source folder: {src_is_dir}, existing folder: {dest_is_dir}");
+        assert_eq!((completed, errors.len()), (0, 1), "{case}: {errors:?}");
+        assert_eq!(existing.is_dir(), dest_is_dir, "{case}");
+        assert_eq!(fs::read_to_string(&existing_file).unwrap(), "old", "{case}");
+        assert!(leftover_temp_names(&dest_dir).is_empty(), "{case}");
+        fs::remove_dir_all(&root).expect("failed to remove temp root");
+    }
+}
+
+#[test]
+fn replace_entry_puts_the_original_back_when_placing_fails() {
+    let root = temp_path("replace-entry-restore");
+    fs::create_dir_all(root.join("item")).expect("failed to create folder");
+    fs::write(root.join("item/old.txt"), "old").expect("failed to write file");
+
+    let result = replace_entry(&root.join("item"), |dest| {
+        fs::write(dest, "partial")?;
+        anyhow::bail!("placing failed")
+    });
+
+    assert!(result.is_err());
+    assert_eq!(
+        fs::read_to_string(root.join("item/old.txt")).unwrap(),
+        "old"
+    );
+    assert!(leftover_temp_names(&root).is_empty());
+    fs::remove_dir_all(&root).expect("failed to remove temp root");
+}
