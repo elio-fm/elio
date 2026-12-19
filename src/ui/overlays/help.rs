@@ -576,6 +576,7 @@ fn clipboard_entries(keys: &HelpKeys<'_>) -> Vec<HelpEntry> {
         keys.action(&kb.yank, "yank (copy)"),
         keys.action(&kb.cut, "cut"),
         keys.action(&kb.paste, "paste"),
+        keys.action(&kb.paste_force, "paste, overwrite existing"),
         keys.action(&kb.copy_to_clipboard, "copy to clipboard"),
         keys.action(&kb.copy_item, "copy item"),
         keys.action(&kb.paste_item, "paste item"),

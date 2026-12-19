@@ -523,6 +523,12 @@ pub(super) fn resolve_key_overrides(
             override_value: overrides.fuzzy_next_result,
             default: defaults.fuzzy_next_result.clone(),
         },
+        RawBinding {
+            name: "paste_force",
+            action: Action::PasteForce,
+            override_value: overrides.paste_force,
+            default: defaults.paste_force.clone(),
+        },
     ];
 
     // Step 1: parse each override independently, falling back to default on
@@ -613,6 +619,7 @@ pub(super) fn resolve_key_overrides(
         yank: resolved(2),
         cut: resolved(3),
         paste: resolved(4),
+        paste_force: resolved(75),
         paste_item: resolved(53),
         create_archive: resolved(5),
         extract_archive: resolved(6),

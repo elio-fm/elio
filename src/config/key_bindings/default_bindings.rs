@@ -11,6 +11,7 @@ impl Default for KeyBindings {
             yank: KeyList::one('y'),
             cut: KeyList::one('x'),
             paste: KeyList::one('p'),
+            paste_force: KeyList(Vec::new()),
             paste_item: KeyList(vec![KeySpec::ctrl_char('v')]),
             text_cursor_left: KeyList(vec![
                 KeySpec::named(NamedKey::Left),

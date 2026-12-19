@@ -215,6 +215,7 @@
 # yank                 = "y"
 # cut                  = "x"
 # paste                = "p"
+# paste_force          = []        # Paste over existing items instead of adding a _N suffix.
 # copy_to_clipboard    = "c"       # Open the Copy to clipboard menu.
 # copy_item            = "ctrl+c"  # Copy items to the system clipboard.
 # paste_item           = "ctrl+v"  # Paste items from the system clipboard.

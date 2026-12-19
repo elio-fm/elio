@@ -729,6 +729,7 @@ impl App {
             Action::Yank => self.yank(),
             Action::Cut => self.cut(),
             Action::Paste => self.paste()?,
+            Action::PasteForce => self.paste_force()?,
             Action::PasteItem => self.paste_system_file_clipboard()?,
             Action::TextCursor(_) | Action::FuzzyResult(_) => {}
             Action::CopyItem => self.copy_items_to_system_clipboard(),
@@ -1119,6 +1120,7 @@ pub(super) fn fullscreen_preview_exits_then_dispatches(action: crate::config::Ac
         Action::Yank
             | Action::Cut
             | Action::Paste
+            | Action::PasteForce
             | Action::PasteItem
             | Action::Trash
             | Action::DeletePermanently

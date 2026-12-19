@@ -20,6 +20,7 @@ pub(in crate::config) struct KeysConfigOverride {
     pub(super) yank: Option<KeyConfigOverride>,
     pub(super) cut: Option<KeyConfigOverride>,
     pub(super) paste: Option<KeyConfigOverride>,
+    pub(super) paste_force: Option<KeyConfigOverride>,
     pub(super) paste_item: Option<KeyConfigOverride>,
     pub(super) text_cursor_left: Option<KeyConfigOverride>,
     pub(super) text_cursor_right: Option<KeyConfigOverride>,

@@ -36,11 +36,25 @@ impl App {
     }
 
     pub(crate) fn paste(&mut self) -> Result<()> {
+        self.paste_clipboard(false)
+    }
+
+    /// Pastes over entries that already exist.
+    pub(crate) fn paste_force(&mut self) -> Result<()> {
+        self.paste_clipboard(true)
+    }
+
+    fn paste_clipboard(&mut self, overwrite: bool) -> Result<()> {
         if crate::filesystem::is_in_recycle_bin(&self.file_browser.cwd) {
             self.status = "Cannot paste into the Recycle Bin".to_string();
             return Ok(());
         }
-        let preparation = self.file_operations.prepare_paste(&self.file_browser.cwd);
+        let cwd = &self.file_browser.cwd;
+        let preparation = if overwrite {
+            self.file_operations.prepare_paste_force(cwd)
+        } else {
+            self.file_operations.prepare_paste(cwd)
+        };
         if let Some(request) = preparation.request {
             self.job_scheduler.submit_paste(request);
         }

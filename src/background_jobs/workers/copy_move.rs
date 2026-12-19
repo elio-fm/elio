@@ -235,7 +235,14 @@ fn run_paste(
             }
         }
 
-        let dest = unique_dest(&request.dest_dir, file_name);
+        // paste_force: keep the name and replace what is there, except when
+        // that is the source itself (a copy into its own folder).
+        let natural = request.dest_dir.join(file_name);
+        let dest = if request.overwrite && natural != *src {
+            natural
+        } else {
+            unique_dest(&request.dest_dir, file_name)
+        };
 
         if source_contains_destination(src, &dest) {
             errors.push(format!("\"{}\" cannot be pasted into itself", file_name));
@@ -246,6 +253,20 @@ fn run_paste(
         }
 
         let ok = match request.op {
+            ClipOp::Yank if request.overwrite => match copy_overwriting(src, &dest, false) {
+                Ok(()) => true,
+                Err(e) => {
+                    errors.push(format!("\"{}\" could not be copied: {e}", file_name));
+                    false
+                }
+            },
+            ClipOp::Cut if request.overwrite => match move_overwriting(src, &dest) {
+                Ok(()) => true,
+                Err(e) => {
+                    errors.push(format!("\"{}\" could not be moved: {e}", file_name));
+                    false
+                }
+            },
             ClipOp::Yank => match copy_recursive(src, &dest, false) {
                 Ok(()) => true,
                 Err(e) => {
@@ -404,6 +425,215 @@ fn copy_recursive(src: &Path, dest: &Path, keep_symlinks: bool) -> anyhow::Resul
         })?;
     }
     Ok(())
+}
+
+/// Copies `src` to `dest`, replacing what is there.
+/// A folder merges into an existing folder. Anything else is copied next to
+/// `dest` first and only then put in its place, so a failed copy leaves the
+/// existing entry untouched.
+/// `keep_symlinks` is as for `copy_recursive`: set when the copy is a move.
+fn copy_overwriting(src: &Path, dest: &Path, keep_symlinks: bool) -> anyhow::Result<()> {
+    let Ok(existing) = fs::symlink_metadata(dest) else {
+        return copy_recursive(src, dest, keep_symlinks);
+    };
+    ensure_replaceable(src, dest)?;
+    let source = fs::symlink_metadata(src)
+        .map_err(|e| anyhow::anyhow!("Cannot read \"{}\": {e}", src.display()))?;
+    let src_is_dir = if keep_symlinks {
+        source.is_dir()
+    } else {
+        src.is_dir()
+    };
+    if src_is_dir && existing.is_dir() {
+        if source_contains_destination(src, dest) {
+            anyhow::bail!("Cannot paste a folder into itself");
+        }
+        for entry_result in fs::read_dir(src)
+            .map_err(|e| anyhow::anyhow!("Cannot read \"{}\": {e}", src.display()))?
+        {
+            let child = entry_result
+                .map_err(|e| anyhow::anyhow!("Cannot read entry in \"{}\": {e}", src.display()))?;
+            copy_overwriting(&child.path(), &dest.join(child.file_name()), keep_symlinks)?;
+        }
+        return Ok(());
+    }
+    let staged = temp_sibling(dest);
+    let result = copy_recursive(src, &staged, keep_symlinks).and_then(|()| {
+        if src_is_dir || existing.is_dir() {
+            replace_entry(dest, |dest| Ok(fs::rename(&staged, dest)?))
+        } else {
+            // Renaming over a file or link replaces it atomically.
+            fs::rename(&staged, dest)
+                .map_err(|e| anyhow::anyhow!("Cannot replace \"{}\": {e}", dest.display()))
+        }
+    });
+    if result.is_err() {
+        discard(&staged);
+    }
+    result
+}
+
+/// Moves `src` to `dest`, replacing what is there.
+/// A folder merges into an existing folder. Renaming over a file or link
+/// replaces it atomically; a folder on either side is swapped with
+/// `replace_entry`, so a failed move leaves the existing entry in place.
+fn move_overwriting(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    let Ok(existing) = fs::symlink_metadata(dest) else {
+        return move_entry(src, dest);
+    };
+    ensure_replaceable(src, dest)?;
+    let source = fs::symlink_metadata(src)
+        .map_err(|e| anyhow::anyhow!("Cannot read \"{}\": {e}", src.display()))?;
+    if source.is_dir() && existing.is_dir() {
+        if source_contains_destination(src, dest) {
+            anyhow::bail!("Cannot paste a folder into itself");
+        }
+        for entry_result in fs::read_dir(src)
+            .map_err(|e| anyhow::anyhow!("Cannot read \"{}\": {e}", src.display()))?
+        {
+            let child = entry_result
+                .map_err(|e| anyhow::anyhow!("Cannot read entry in \"{}\": {e}", src.display()))?;
+            move_overwriting(&child.path(), &dest.join(child.file_name()))?;
+        }
+        return fs::remove_dir(src)
+            .map_err(|e| anyhow::anyhow!("Cannot remove \"{}\": {e}", src.display()));
+    }
+    if source.is_dir() || existing.is_dir() {
+        let mut copied = false;
+        replace_entry(dest, |dest| {
+            copied = rename_or_copy(src, dest)?;
+            Ok(())
+        })?;
+        // The source goes only after the replacement is complete.
+        return if copied { remove_source(src) } else { Ok(()) };
+    }
+    move_entry(src, dest)
+}
+
+/// Renames `src` to `dest`, falling back to copy and delete across devices.
+fn move_entry(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    if rename_or_copy(src, dest)? {
+        remove_source(src)?;
+    }
+    Ok(())
+}
+
+/// Renames `src` to `dest`, or copies it across devices; the copy keeps
+/// symbolic links and folder permissions, as a plain move does. Returns
+/// whether it was copied, in which case the source is still there.
+fn rename_or_copy(src: &Path, dest: &Path) -> anyhow::Result<bool> {
+    match fs::rename(src, dest) {
+        Ok(()) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            copy_overwriting(src, dest, true)?;
+            Ok(true)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn remove_source(src: &Path) -> anyhow::Result<()> {
+    let del = if fs::symlink_metadata(src).is_ok_and(|meta| meta.is_dir()) {
+        fs::remove_dir_all(src)
+    } else {
+        fs::remove_file(src)
+    };
+    del.map_err(|e| anyhow::anyhow!("copied, but the source could not be removed: {e}"))
+}
+
+/// Puts a new entry at `dest` with `place`. The existing entry is renamed
+/// aside first, removed once `place` succeeds, and put back if it fails.
+fn replace_entry(
+    dest: &Path,
+    place: impl FnOnce(&Path) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let aside = temp_sibling(dest);
+    fs::rename(dest, &aside)
+        .map_err(|e| anyhow::anyhow!("Cannot replace \"{}\": {e}", dest.display()))?;
+    if let Err(e) = place(dest) {
+        discard(dest);
+        return match fs::rename(&aside, dest) {
+            Ok(()) => Err(e),
+            Err(restore) => Err(anyhow::anyhow!(
+                "{e}; the original item is kept as \"{}\": {restore}",
+                aside.display()
+            )),
+        };
+    }
+    let removed = if fs::symlink_metadata(&aside).is_ok_and(|meta| meta.is_dir()) {
+        fs::remove_dir_all(&aside)
+    } else {
+        fs::remove_file(&aside)
+    };
+    removed.map_err(|e| {
+        anyhow::anyhow!(
+            "replaced, but the old item \"{}\" could not be removed: {e}",
+            aside.display()
+        )
+    })
+}
+
+/// A free hidden name next to `path`, for staging a copy or setting an entry
+/// aside on the same filesystem.
+fn temp_sibling(path: &Path) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    (0u32..)
+        .map(|attempt| {
+            parent.join(format!(
+                ".elio-paste-{}-{nanos}-{attempt}",
+                std::process::id()
+            ))
+        })
+        .find(|candidate| !path_entry_exists(candidate))
+        .expect("an unused temporary name")
+}
+
+/// Removes a partial entry left by a failed copy or move, if there is one.
+fn discard(path: &Path) {
+    if let Ok(metadata) = fs::symlink_metadata(path) {
+        let _ = remove_entry(path, &metadata);
+    }
+}
+
+/// Refuses to replace an entry that is the source itself (through a link) or
+/// a folder that contains the source.
+fn ensure_replaceable(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    if src.starts_with(dest) {
+        anyhow::bail!("Cannot replace a folder that contains it");
+    }
+    if same_file(src, dest) {
+        anyhow::bail!("\"{}\" is the same file", dest.display());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+/// Compares volume serial number and file index, so hard links match too.
+#[cfg(windows)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    ::same_file::is_same_file(a, b).unwrap_or(false)
+}
+
+fn remove_entry(path: &Path, metadata: &fs::Metadata) -> anyhow::Result<()> {
+    if metadata.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+    .map_err(|e| anyhow::anyhow!("Cannot replace \"{}\": {e}", path.display()))
 }
 
 fn source_contains_destination(src: &Path, dest: &Path) -> bool {

@@ -9,6 +9,7 @@ pub(crate) enum Action {
     Yank,
     Cut,
     Paste,
+    PasteForce,
     PasteItem,
     CreateArchive,
     ExtractArchive,
@@ -545,6 +546,7 @@ pub(crate) struct KeyBindings {
     pub yank: KeyList,
     pub cut: KeyList,
     pub paste: KeyList,
+    pub paste_force: KeyList,
     pub paste_item: KeyList,
     pub create_archive: KeyList,
     pub extract_archive: KeyList,
@@ -688,7 +690,7 @@ impl KeyBindings {
             .collect()
     }
 
-    pub(super) fn bindings(&self) -> [(&KeyList, Action); 75] {
+    pub(super) fn bindings(&self) -> [(&KeyList, Action); 76] {
         [
             (&self.clear_selection, Action::ClearSelection),
             (&self.cancel, Action::Cancel),
@@ -697,6 +699,7 @@ impl KeyBindings {
             (&self.yank, Action::Yank),
             (&self.cut, Action::Cut),
             (&self.paste, Action::Paste),
+            (&self.paste_force, Action::PasteForce),
             (&self.paste_item, Action::PasteItem),
             (&self.create_archive, Action::CreateArchive),
             (&self.extract_archive, Action::ExtractArchive),

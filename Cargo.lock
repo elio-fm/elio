@@ -607,6 +607,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "ratatui",
  "rusqlite",
+ "same-file",
  "serde",
  "serde_json",
  "sevenz-rust2",
