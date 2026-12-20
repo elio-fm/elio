@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `chip` and `completion` to `[custom] actions`: a status bar chip with configurable text, background and text colors while a background action runs, and a status message when it finishes successfully.
 - Added image preview support for Rex. ([#440])
 - Added the `paste_force` key action (unbound by default): it pastes yanked or cut items like `paste`, but replaces items that already exist instead of adding a `_N` suffix. Files are overwritten, folders are merged, and an item of a different kind is replaced. A copy into the item's own folder still gets a `_N` suffix. ([#430])
+- Added `[ui] advanced_preview` (off by default): when `bat` or `batcat` is installed, source previews are highlighted by bat, with the colors of bat's configured theme. JSON, YAML, TOML and other structured files are shown as written. Line numbers and tab width stay elio's, and the built-in highlighting is used when bat is missing or fails. ([#445])
 
 ### Fixed
 
@@ -474,6 +475,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.1.0]: https://github.com/elio-fm/elio/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/elio-fm/elio/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/elio-fm/elio/releases/tag/v1.0.0
+[#445]: https://github.com/elio-fm/elio/issues/445
 [#440]: https://github.com/elio-fm/elio/issues/440
 [#438]: https://github.com/elio-fm/elio/issues/438
 [#432]: https://github.com/elio-fm/elio/issues/432

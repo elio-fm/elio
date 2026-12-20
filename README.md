@@ -141,6 +141,7 @@ elio works out of the box. Optional tools unlock richer previews:
 - `poppler` for PDFs
 - `ffmpeg` / `ffprobe` for media metadata and thumbnails
 - `resvg` for SVG previews
+- `bat` for syntax highlighting with bat's themes (`[ui] advanced_preview = true`)
 - 7-Zip for more archive types, comic archives, and RAR support
 
 See the optional tools docs:

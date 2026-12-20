@@ -312,3 +312,10 @@ fn config_statusbar_metadata_rejects_invalid_values() {
         );
     }
 }
+
+#[test]
+fn config_advanced_preview_is_off_by_default_and_can_be_enabled() {
+    assert!(!Config::default_config().ui.advanced_preview);
+    let config = Config::from_str("[ui]\nadvanced_preview = true").expect("config should parse");
+    assert!(config.ui.advanced_preview);
+}

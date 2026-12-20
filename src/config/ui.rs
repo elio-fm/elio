@@ -185,6 +185,8 @@ pub(crate) struct UiConfig {
     pub narrow_metadata: Option<MetadataFields>,
     pub statusbar_metadata: StatusbarFields,
     pub start_in_grid: bool,
+    /// Highlight source previews with `bat` when it is installed.
+    pub advanced_preview: bool,
 }
 
 impl Default for UiConfig {
@@ -201,6 +203,7 @@ impl Default for UiConfig {
             narrow_metadata: None,
             statusbar_metadata: StatusbarFields::default(),
             start_in_grid: false,
+            advanced_preview: false,
         }
     }
 }
@@ -218,6 +221,7 @@ pub(super) struct UiConfigOverride {
     narrow_metadata: Option<MetadataFields>,
     statusbar_metadata: Option<StatusbarFields>,
     start_in_grid: Option<bool>,
+    advanced_preview: Option<bool>,
 }
 
 impl UiConfig {
@@ -254,6 +258,9 @@ impl UiConfig {
         }
         if let Some(start_in_grid) = overrides.start_in_grid {
             self.start_in_grid = start_in_grid;
+        }
+        if let Some(advanced_preview) = overrides.advanced_preview {
+            self.advanced_preview = advanced_preview;
         }
     }
 

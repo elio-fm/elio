@@ -313,7 +313,16 @@ where
     }
 
     if preview_spec.kind == file_classification::PreviewKind::Source {
-        if let Some(structured_format) = preview_spec.structured_format {
+        // With advanced_preview, bat highlights every source file, structured ones too.
+        let bat_lines = code::render_bat_code_preview(
+            &entry.name,
+            &text_preview.text,
+            code_render_limit.min(effective_code_line_limit),
+            canceled,
+        );
+        if bat_lines.is_none()
+            && let Some(structured_format) = preview_spec.structured_format
+        {
             let structured_attempt = structured_text::render_structured_preview(
                 &text_preview.text,
                 structured_format,
@@ -350,13 +359,15 @@ where
             combine_preview_notes(preview_truncation_note, code_truncation_note.as_deref());
         let mut preview = PreviewContent::new(
             PreviewKind::Code,
-            code::render_code_preview(
-                preview_spec,
-                &text_preview.text,
-                true,
-                actual_render_limit,
-                canceled,
-            ),
+            bat_lines.unwrap_or_else(|| {
+                code::render_code_preview(
+                    preview_spec,
+                    &text_preview.text,
+                    true,
+                    actual_render_limit,
+                    canceled,
+                )
+            }),
         );
         if let Some(detail) = source_preview_detail(type_detail, preview_spec) {
             preview = preview.with_detail(detail);
