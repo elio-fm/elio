@@ -189,3 +189,87 @@ fn apply_failure_rolls_back_chained_renames_without_overwriting() {
 
     std::fs::remove_dir_all(root).expect("failed to remove temp root");
 }
+
+fn rename_fixture(tag: &str, names: &[&str]) -> (PathBuf, Vec<BulkRenameItem>) {
+    let root = std::env::temp_dir().join(format!("elio-bulk-rename-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("failed to create temp root");
+    let items = names
+        .iter()
+        .map(|name| {
+            let path = root.join(name);
+            std::fs::write(&path, name).expect("failed to write fixture file");
+            item(&path, false)
+        })
+        .collect();
+    (root, items)
+}
+
+fn file_contents(root: &Path) -> Vec<(String, String)> {
+    let mut contents = std::fs::read_dir(root)
+        .expect("root should be readable")
+        .map(|entry| {
+            let path = entry.expect("entry should be readable").path();
+            let content = std::fs::read_to_string(&path).expect("only files should remain");
+            (path_name(&path), content)
+        })
+        .collect::<Vec<_>>();
+    contents.sort();
+    contents
+}
+
+fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    expected
+        .iter()
+        .map(|(name, content)| (name.to_string(), content.to_string()))
+        .collect()
+}
+
+#[test]
+fn swapped_and_rotated_names_are_applied() {
+    for (tag, new_names, expected) in [
+        (
+            "swap",
+            ["b", "a", "c"],
+            [("a", "b"), ("b", "a"), ("c", "c")],
+        ),
+        (
+            "rotate",
+            ["b", "c", "a"],
+            [("a", "c"), ("b", "a"), ("c", "b")],
+        ),
+    ] {
+        let (root, items) = rename_fixture(tag, &["a", "b", "c"]);
+        let ops = build_rename_plan(&items, &new_names.map(str::to_string), None)
+            .expect("circular renames should be valid");
+
+        apply_rename_ops(&ops).expect("circular renames should apply");
+
+        assert_eq!(file_contents(&root), pairs(&expected), "{tag}");
+        std::fs::remove_dir_all(root).expect("failed to remove temp root");
+    }
+}
+
+#[test]
+fn failure_after_swapped_or_chained_renames_restores_every_file() {
+    // Longer than any common filesystem allows, so only the last rename fails.
+    let too_long = "y".repeat(300);
+    for (tag, new_names) in [
+        ("swap-rollback", ["b", "a", too_long.as_str()]),
+        ("chain-rollback", ["b", "c", too_long.as_str()]),
+    ] {
+        let (root, items) = rename_fixture(tag, &["a", "b", "x"]);
+        let ops = build_rename_plan(&items, &new_names.map(str::to_string), None)
+            .expect("rename plan should be valid");
+
+        let error = apply_rename_ops(&ops).expect_err("last rename should fail");
+
+        assert!(error.to_string().contains("Could not rename \"x\""));
+        assert_eq!(
+            file_contents(&root),
+            pairs(&[("a", "a"), ("b", "b"), ("x", "x")]),
+            "{tag}"
+        );
+        std::fs::remove_dir_all(root).expect("failed to remove temp root");
+    }
+}
