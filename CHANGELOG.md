@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fixed name sorting letting separators inside names decide the order before the letters, so `linux-cheat-sheet.pdf` now sorts before `Linux_parancsok.doc`. Names starting with punctuation, such as dotfiles, still sort first. ([#432])
+- Fixed a failed bulk rename overwriting files while restoring the original names, when the batch swapped names or renamed an item to another selected item's old name.
 
 ## [1.16.0] - 2026-12-12
 

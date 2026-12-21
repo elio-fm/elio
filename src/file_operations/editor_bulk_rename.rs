@@ -440,39 +440,38 @@ fn apply_rename_ops(ops: &[RenameOp]) -> Result<AppliedRenames> {
     }
 
     let mut applied = AppliedRenames::default();
-    let mut applied_ops: Vec<&RenameOp> = Vec::with_capacity(ops.len());
     for staged_rename in &staged {
         let op = staged_rename.op;
         if let Err(error) = fs::rename(&staged_rename.temp_path, &op.new_path) {
-            rollback_applied(&applied_ops);
-            rollback_staged_remaining(&staged, applied_ops.len());
+            // An applied item can sit on another item's original name (swap, chain), so
+            // clear every new name first and only then restore the original ones.
+            restage_applied(&staged[..applied.renamed]);
+            rollback_staged(&staged);
             bail!("Could not rename \"{}\": {error}", op.original_label);
         }
-        let _ = fs::remove_dir(&staged_rename.temp_dir);
-        applied_ops.push(op);
         applied.renamed += 1;
         applied.last_new_path = Some(op.new_path.clone());
+    }
+    for staged_rename in &staged {
+        let _ = fs::remove_dir(&staged_rename.temp_dir);
     }
     Ok(applied)
 }
 
+fn restage_applied(applied: &[StagedRename<'_>]) {
+    for staged_rename in applied.iter().rev() {
+        let _ = fs::rename(&staged_rename.op.new_path, &staged_rename.temp_path);
+    }
+}
+
 fn rollback_staged(staged: &[StagedRename<'_>]) {
     for staged_rename in staged.iter().rev() {
-        let _ = fs::rename(&staged_rename.temp_path, &staged_rename.op.old_path);
+        // Never replace an item that could not be moved out of the way: leave this one
+        // in its temporary folder instead.
+        if fs::symlink_metadata(&staged_rename.op.old_path).is_err() {
+            let _ = fs::rename(&staged_rename.temp_path, &staged_rename.op.old_path);
+        }
         let _ = fs::remove_dir(&staged_rename.temp_dir);
-    }
-}
-
-fn rollback_staged_remaining(staged: &[StagedRename<'_>], start: usize) {
-    for staged_rename in staged.iter().skip(start).rev() {
-        let _ = fs::rename(&staged_rename.temp_path, &staged_rename.op.old_path);
-        let _ = fs::remove_dir(&staged_rename.temp_dir);
-    }
-}
-
-fn rollback_applied(applied: &[&RenameOp]) {
-    for op in applied.iter().rev() {
-        let _ = fs::rename(&op.new_path, &op.old_path);
     }
 }
 
