@@ -125,11 +125,12 @@ fn run_create(
     let mut last_progress_at: Option<Instant> = None;
     let stopped_early = AtomicBool::new(false);
 
+    let protected = request.options.encryption.is_password_set();
     let result = crate::archive::plan_create_archive(
         &request.cwd,
-        request.sources.clone(),
+        request.sources,
         &request.output_name,
-        request.options.clone(),
+        request.options,
     )
     .and_then(|plan| {
         crate::archive::create_archive(
@@ -162,7 +163,6 @@ fn run_create(
             Some("Archive creation cancelled".to_string()),
         ),
         Ok(summary) => {
-            let protected = request.options.encryption.is_password_set();
             let name = summary
                 .output_path
                 .file_name()

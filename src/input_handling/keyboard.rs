@@ -124,7 +124,8 @@ impl App {
             .save_as()
             .is_some_and(|save| save.is_open() && !save.overwrite())
             || self.file_operations.archive_password_is_open()
-            || self.file_operations.archive_create_is_open()
+            || (self.file_operations.archive_create_is_open()
+                && self.file_operations.archive_picker_overlay().is_none())
             || self.file_operations.create_is_open()
             || self.file_operations.rename_is_open()
             || self.file_operations.bulk_rename_is_open()
@@ -225,7 +226,9 @@ impl App {
             Some(SystemClipboardTextTarget::SaveAs)
         } else if self.file_operations.archive_password_is_open() {
             Some(SystemClipboardTextTarget::ArchivePassword)
-        } else if self.file_operations.archive_create_is_open() {
+        } else if self.file_operations.archive_create_is_open()
+            && self.file_operations.archive_picker_overlay().is_none()
+        {
             Some(SystemClipboardTextTarget::ArchiveCreate)
         } else if self.file_operations.create_is_open() {
             Some(SystemClipboardTextTarget::Create)
@@ -252,6 +255,9 @@ impl App {
     }
 
     fn paste_into_archive_create(&mut self, text: &str) -> Result<()> {
+        if self.file_operations.archive_picker_overlay().is_some() {
+            return Ok(());
+        }
         let text = single_line_paste_text(text);
         if let Some(overlay) = self.file_operations.archive_create_overlay_mut() {
             insert_text_at_cursor(&mut overlay.input, &mut overlay.cursor_col, &text);

@@ -546,6 +546,10 @@ impl App {
             ScrollbarTarget::ArchiveCreate => {
                 if let Some(overlay) = self.file_operations.archive_create_overlay_mut() {
                     overlay.source_scroll = scroll_row;
+                    if overlay.picker.focused {
+                        overlay.picker.cursor =
+                            (scroll_row + drag.focus_row).min(overlay.picker.rows.len() - 1);
+                    }
                 }
             }
         }

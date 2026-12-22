@@ -33,7 +33,7 @@ where
     F: FnMut(CreateArchiveProgress),
     C: Fn() -> bool,
 {
-    let total = count_archive_items(&plan.sources)?;
+    let total = count_archive_items(plan)?;
     progress(CreateArchiveProgress {
         completed: 0,
         total,
@@ -50,8 +50,8 @@ where
         ]);
     }
 
-    let result = write_archive(&mut writer, &plan.sources, total, &mut progress, cancelled)
-        .and_then(|completed| {
+    let result =
+        write_archive(&mut writer, plan, total, &mut progress, cancelled).and_then(|completed| {
             writer.finish().context("Could not finish 7z archive")?;
             fs::rename(&staging_path, &plan.output_path).with_context(|| {
                 format!(
@@ -75,7 +75,7 @@ where
 
 fn write_archive<F, C>(
     writer: &mut ArchiveWriter<File>,
-    sources: &[PathBuf],
+    plan: &CreateArchivePlan,
     total: usize,
     progress: &mut F,
     cancelled: C,
@@ -85,6 +85,7 @@ where
     C: Fn() -> bool,
 {
     let mut state = CreateState {
+        selection: &plan.options.selection,
         completed: 0,
         total,
         progress,
@@ -92,20 +93,18 @@ where
         root_source: PathBuf::new(),
         root_archive_path: PathBuf::new(),
     };
-    let mut sorted_sources = sources.to_vec();
-    sorted_sources.sort_by_key(|source| archive_name(source));
-
-    for source in sorted_sources {
-        let root_name = archive_name(&source);
+    for source in &plan.sources {
+        let root_name = archive_name(source);
         state.root_source = source.clone();
-        state.root_archive_path = PathBuf::from(&root_name);
-        add_path(writer, &source, Path::new(&root_name), &mut state)?;
+        state.root_archive_path = PathBuf::from(root_name);
+        add_path(writer, source, Path::new(root_name), &mut state)?;
     }
 
     Ok(state.completed)
 }
 
 struct CreateState<'a, F, C> {
+    selection: &'a super::ArchiveSelection,
     completed: usize,
     total: usize,
     progress: &'a mut F,
@@ -141,11 +140,7 @@ where
             .context("Could not write 7z directory")?;
         complete_entry(state);
 
-        let mut children = fs::read_dir(source)
-            .with_context(|| format!("Could not read {}", source.display()))?
-            .collect::<io::Result<Vec<_>>>()?;
-        children.sort_by_key(|entry| entry.file_name());
-        for child in children {
+        for child in state.selection.children(source)? {
             let child_path = child.path();
             add_path(
                 writer,

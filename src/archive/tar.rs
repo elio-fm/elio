@@ -37,7 +37,7 @@ where
     F: FnMut(CreateArchiveProgress),
     C: Fn() -> bool,
 {
-    let total = count_archive_items(&plan.sources)?;
+    let total = count_archive_items(plan)?;
     progress(CreateArchiveProgress {
         completed: 0,
         total,
@@ -47,12 +47,12 @@ where
     let file = File::create_new(&staging_path)
         .with_context(|| format!("Could not create {}", staging_path.display()))?;
     let result = match compression {
-        Compression::None => write_archive(file, &plan.sources, total, &mut progress, cancelled)
+        Compression::None => write_archive(file, plan, total, &mut progress, cancelled)
             .map(|(completed, _)| completed),
         Compression::Gzip => {
             let encoder = GzEncoder::new(file, GzCompression::default());
             let (completed, encoder) =
-                write_archive(encoder, &plan.sources, total, &mut progress, cancelled)?;
+                write_archive(encoder, plan, total, &mut progress, cancelled)?;
             encoder
                 .finish()
                 .context("Could not finish TAR.GZ archive")?;
@@ -61,7 +61,7 @@ where
         Compression::Xz => {
             let encoder = xz2::write::XzEncoder::new(file, 6);
             let (completed, encoder) =
-                write_archive(encoder, &plan.sources, total, &mut progress, cancelled)?;
+                write_archive(encoder, plan, total, &mut progress, cancelled)?;
             encoder
                 .finish()
                 .context("Could not finish TAR.XZ archive")?;
@@ -70,7 +70,7 @@ where
         Compression::Bzip2 => {
             let encoder = BzEncoder::new(file, BzCompression::default());
             let (completed, encoder) =
-                write_archive(encoder, &plan.sources, total, &mut progress, cancelled)?;
+                write_archive(encoder, plan, total, &mut progress, cancelled)?;
             encoder
                 .finish()
                 .context("Could not finish TAR.BZ2 archive")?;
@@ -100,7 +100,7 @@ where
 
 fn write_archive<W, F, C>(
     writer: W,
-    sources: &[PathBuf],
+    plan: &CreateArchivePlan,
     total: usize,
     progress: &mut F,
     cancelled: C,
@@ -112,6 +112,7 @@ where
 {
     let mut builder = tar::Builder::new(writer);
     let mut state = CreateState {
+        selection: &plan.options.selection,
         completed: 0,
         total,
         progress,
@@ -119,14 +120,11 @@ where
         root_source: PathBuf::new(),
         root_archive_path: PathBuf::new(),
     };
-    let mut sorted_sources = sources.to_vec();
-    sorted_sources.sort_by_key(|source| archive_name(source));
-
-    for source in sorted_sources {
-        let root_name = archive_name(&source);
+    for source in &plan.sources {
+        let root_name = archive_name(source);
         state.root_source = source.clone();
-        state.root_archive_path = PathBuf::from(&root_name);
-        add_path(&mut builder, &source, Path::new(&root_name), &mut state)?;
+        state.root_archive_path = PathBuf::from(root_name);
+        add_path(&mut builder, source, Path::new(root_name), &mut state)?;
     }
 
     builder.finish().context("Could not finish TAR archive")?;
@@ -138,6 +136,7 @@ where
 }
 
 struct CreateState<'a, F, C> {
+    selection: &'a super::ArchiveSelection,
     completed: usize,
     total: usize,
     progress: &'a mut F,
@@ -187,11 +186,7 @@ where
             completed: state.completed,
             total: state.total,
         });
-        let mut children = fs::read_dir(source)
-            .with_context(|| format!("Could not read {}", source.display()))?
-            .collect::<io::Result<Vec<_>>>()?;
-        children.sort_by_key(|entry| entry.file_name());
-        for child in children {
+        for child in state.selection.children(source)? {
             let child_name = child.file_name();
             let child_archive_path = archive_path.join(child_name);
             add_path(builder, &child.path(), &child_archive_path, state)?;

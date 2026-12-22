@@ -160,6 +160,7 @@ fn creates_encrypted_seven_zip() {
     let options = CreateArchiveOptions {
         format: CreateArchiveFormat::SevenZip,
         encryption: ArchiveEncryption::Password(ArchivePassword::new(&password)),
+        ..Default::default()
     };
     let plan =
         plan_create_archive(&root, vec![root.join("secret.txt")], "secret.7z", options).unwrap();
@@ -462,6 +463,7 @@ fn rejects_tar_passwords() {
         CreateArchiveOptions {
             format: CreateArchiveFormat::Zip,
             encryption: ArchiveEncryption::Password(ArchivePassword::new(&password)),
+            ..Default::default()
         },
     )
     .unwrap_err();
@@ -497,4 +499,133 @@ fn rejects_duplicate_top_level_names() {
         "Archive would contain duplicate item.txt"
     );
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn archive_selection_keeps_only_chosen_descendants_and_counts_ancestors() {
+    let root = temp_path("picked");
+    let repo = root.join("repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join("src/main.rs"), "keep").unwrap();
+    fs::write(repo.join("src/other.rs"), "skip").unwrap();
+    fs::write(repo.join("README"), "skip").unwrap();
+    let mut options = CreateArchiveOptions::default();
+    options.selection.set_all(false);
+    assert!(plan_create_archive(&root, vec![repo.clone()], "empty.zip", options.clone()).is_err());
+    options.selection.toggle(&repo.join("src/main.rs"));
+    for extension in ["zip", "tar", "7z"] {
+        let plan = plan_create_archive(
+            &root,
+            vec![repo.clone()],
+            &format!("picked.{extension}"),
+            options.clone(),
+        )
+        .unwrap();
+        let summary =
+            create_archive(&plan, |progress| assert_eq!(progress.total, 3), || false).unwrap();
+        assert_eq!(summary.completed, 3);
+        let file = File::open(summary.output_path).unwrap();
+        let mut names = Vec::new();
+        match extension {
+            "zip" => {
+                let archive = zip::ZipArchive::new(file).unwrap();
+                names.extend(
+                    archive
+                        .file_names()
+                        .map(|n| n.unwrap().trim_end_matches('/').to_owned()),
+                );
+            }
+            "tar" => {
+                for entry in tar::Archive::new(file).entries().unwrap() {
+                    let entry = entry.unwrap();
+                    names.push(
+                        entry
+                            .path()
+                            .unwrap()
+                            .to_string_lossy()
+                            .trim_end_matches('/')
+                            .to_owned(),
+                    );
+                }
+            }
+            "7z" => {
+                sevenz_rust2::ArchiveReader::new(file, SevenZipPassword::empty())
+                    .unwrap()
+                    .for_each_entries(|entry, _| {
+                        names.push(entry.name().to_owned());
+                        Ok(true)
+                    })
+                    .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        names.sort();
+        assert_eq!(names, ["repo", "repo/src", "repo/src/main.rs"]);
+    }
+    options.selection.set_all(true);
+    assert!(!options.selection.partial(&repo));
+    assert!(options.selection.selected(&repo.join("src/other.rs")));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn excluding_every_child_preserves_the_selected_directory() {
+    let root = temp_path("empty-directory");
+    let repo = root.join("repo");
+    fs::create_dir_all(repo.join("target")).unwrap();
+    fs::write(repo.join("Cargo.toml"), "").unwrap();
+    let mut options = CreateArchiveOptions::default();
+    options.selection.toggle(&repo.join("target"));
+    options.selection.toggle(&repo.join("Cargo.toml"));
+    let plan = plan_create_archive(&root, vec![repo], "repo.zip", options).unwrap();
+    create_archive(&plan, |_| {}, || false).unwrap();
+    let mut archive = zip::ZipArchive::new(File::open(plan.output_path).unwrap()).unwrap();
+    assert_eq!(archive.len(), 1);
+    assert!(archive.by_name("repo/").unwrap().is_dir());
+    drop(archive);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn archive_selection_keeps_descendants_of_similarly_named_roots_separate() {
+    let root = temp_path("sibling-roots");
+    let repo = root.join("repo");
+    let sibling = root.join("repo0");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(&sibling).unwrap();
+    let main = repo.join("src/main.rs");
+    fs::write(&main, "keep").unwrap();
+    fs::write(repo.join("src/other.rs"), "skip").unwrap();
+    fs::write(sibling.join("other"), "skip").unwrap();
+
+    let mut options = CreateArchiveOptions::default();
+    options.selection.set_all(false);
+    options.selection.toggle(&main);
+    let plan = plan_create_archive(
+        &root,
+        vec![repo.clone(), sibling.clone()],
+        "picked.zip",
+        options.clone(),
+    )
+    .unwrap();
+    assert_eq!(plan.sources, std::slice::from_ref(&repo));
+    create_archive(&plan, |_| {}, || false).unwrap();
+    let archive = zip::ZipArchive::new(File::open(&plan.output_path).unwrap()).unwrap();
+    assert_eq!(
+        archive
+            .file_names()
+            .map(|name| name.unwrap())
+            .collect::<Vec<_>>(),
+        ["repo/", "repo/src/", "repo/src/main.rs"]
+    );
+    drop(archive);
+
+    // Also put the sibling itself in the rule map alongside the nested file.
+    options.selection.toggle(&sibling);
+    assert!(options.selection.includes(&repo));
+    assert!(options.selection.includes(&repo.join("src")));
+    assert!(options.selection.includes(&sibling));
+    options.selection.toggle(&main);
+    assert!(!options.selection.includes(&repo));
+    fs::remove_dir_all(root).unwrap();
 }

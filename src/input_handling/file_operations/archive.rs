@@ -242,30 +242,60 @@ impl App {
     }
 
     pub(crate) fn handle_archive_create_key(&mut self, key: KeyEvent) -> Result<()> {
-        if crate::config::key_bindings().matches_cancel_key(key) {
+        use crate::config::Action;
+        let keys = crate::config::key_bindings();
+        let visible = self.archive_create_visible_rows();
+        let Some(overlay) = self.file_operations.archive_create_overlay_mut() else {
+            return Ok(());
+        };
+        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            overlay.picker.focused = overlay.picker.selectable && !overlay.picker.focused;
+            return Ok(());
+        }
+        if key.code == KeyCode::Enter && key.modifiers.is_empty() {
+            self.confirm_archive_create();
+            return Ok(());
+        }
+        if overlay.picker.focused
+            && keys.matches_clear_selection_key(key)
+            && overlay.picker.selected_rows > 0
+        {
+            overlay.pick(Action::ClearSelection, visible);
+            return Ok(());
+        }
+        if keys.matches_cancel_key(key) {
             self.file_operations.dismiss_archive_create();
             return Ok(());
         }
-
-        let Some(key) =
-            crate::config::key_bindings().prompt_key(key, crate::config::KeyContext::TextInput)
-        else {
+        if key.modifiers.contains(KeyModifiers::ALT)
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            match key.code {
+                KeyCode::Char('p' | 'P') => {
+                    self.open_archive_create_password_prompt();
+                    return Ok(());
+                }
+                KeyCode::Char('r' | 'R') => {
+                    self.remove_archive_create_password();
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        if overlay.picker.focused {
+            if let Some(action) = keys.action_for_key(key) {
+                overlay.pick_key(action, visible);
+            }
+            return Ok(());
+        }
+        let Some(key) = keys.prompt_key(key, crate::config::KeyContext::TextInput) else {
             return Ok(());
         };
         match key.code {
-            KeyCode::Enter if key.modifiers == KeyModifiers::NONE => self.confirm_archive_create(),
-            KeyCode::Char('p' | 'P')
-                if key.modifiers.contains(KeyModifiers::ALT)
-                    && !key.modifiers.contains(KeyModifiers::CONTROL) =>
-            {
-                self.open_archive_create_password_prompt();
-            }
-            KeyCode::Char('r' | 'R')
-                if key.modifiers.contains(KeyModifiers::ALT)
-                    && !key.modifiers.contains(KeyModifiers::CONTROL) =>
-            {
-                self.remove_archive_create_password();
-            }
             KeyCode::PageUp if key.modifiers == KeyModifiers::NONE => {
                 self.scroll_archive_create_sources_by(-8, 8);
             }
@@ -397,21 +427,55 @@ impl App {
             MouseEventKind::ScrollDown
                 if self.archive_create_mouse_in_list(mouse.column, mouse.row) =>
             {
-                self.scroll_archive_create_sources_by(3, self.archive_create_visible_rows());
+                self.scroll_archive_create_sources_by(1, self.archive_create_visible_rows());
             }
             MouseEventKind::ScrollUp
                 if self.archive_create_mouse_in_list(mouse.column, mouse.row) =>
             {
-                self.scroll_archive_create_sources_by(-3, self.archive_create_visible_rows());
+                self.scroll_archive_create_sources_by(-1, self.archive_create_visible_rows());
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                let inside = self
-                    .input
-                    .screen_regions
+                use crate::config::Action;
+                let regions = &self.input.screen_regions;
+                let point = (mouse.column, mouse.row).into();
+                if !regions
                     .archive_create_panel
-                    .is_some_and(|panel| panel.contains((mouse.column, mouse.row).into()));
-                if !inside {
+                    .is_some_and(|p| p.contains(point))
+                {
                     self.file_operations.dismiss_archive_create();
+                    return Ok(());
+                }
+                let Some(list) = regions.archive_create_list_area else {
+                    return Ok(());
+                };
+                let Some(overlay) = self.file_operations.archive_create_overlay_mut() else {
+                    return Ok(());
+                };
+                let visible = list.height as usize;
+                if list.contains(point) && overlay.picker.selectable {
+                    let index = overlay.scroll_top(visible) + usize::from(mouse.row - list.y);
+                    if index >= overlay.picker.rows.len() {
+                        return Ok(());
+                    }
+                    overlay.picker.focused = true;
+                    overlay.picker.cursor = index;
+                    let row = &overlay.picker.rows[index];
+                    let column = usize::from(mouse.column - list.x);
+                    let marker = row.marker_column(list.width);
+                    if column == marker || mouse.modifiers.contains(KeyModifiers::CONTROL) {
+                        overlay.pick(Action::ToggleSelection, visible);
+                    } else if row.kind == crate::filesystem::EntryKind::Directory
+                        && column == marker + 1
+                    {
+                        let action = if row.expanded {
+                            Action::NavLeft
+                        } else {
+                            Action::NavRight
+                        };
+                        overlay.pick(action, visible);
+                    }
+                } else if mouse.row < list.y.saturating_sub(1) {
+                    overlay.picker.focused = false;
                 }
             }
             _ => {}
@@ -439,8 +503,21 @@ impl App {
         let Some(overlay) = self.file_operations.archive_create_overlay_mut() else {
             return;
         };
+        if overlay.picker.focused {
+            use crate::config::Action;
+            overlay.pick(
+                if delta > 0 {
+                    Action::NavDown
+                } else {
+                    Action::NavUp
+                },
+                visible_rows,
+            );
+            return;
+        }
         let max_scroll = overlay
-            .source_names
+            .picker
+            .rows
             .len()
             .saturating_sub(visible_rows.max(1));
         overlay.source_scroll = overlay
