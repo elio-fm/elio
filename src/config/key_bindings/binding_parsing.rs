@@ -35,6 +35,7 @@ pub(in crate::config) struct KeysConfigOverride {
     pub(super) trash: Option<KeyConfigOverride>,
     pub(super) delete_permanently: Option<KeyConfigOverride>,
     pub(super) create: Option<KeyConfigOverride>,
+    pub(super) create_folder: Option<KeyConfigOverride>,
     pub(super) rename: Option<KeyConfigOverride>,
     pub(super) rename_in_editor: Option<KeyConfigOverride>,
     pub(super) restore_from_trash: Option<KeyConfigOverride>,

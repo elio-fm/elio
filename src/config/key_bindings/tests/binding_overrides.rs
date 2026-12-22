@@ -296,3 +296,20 @@ open = ["o", "e"]
     .expect("config should parse");
     assert_eq!(config.keys.open.to_string(), "o/e");
 }
+
+#[test]
+fn create_folder_is_unbound_by_default_and_can_be_bound() {
+    let defaults = Config::default_config();
+    assert!(defaults.keys.create_folder.0.is_empty());
+
+    let config = Config::from_str(
+        r#"
+[keys]
+create_folder = "A"
+select_all = []
+"#,
+    )
+    .expect("config should parse");
+    assert_eq!(config.keys.action_for('A'), Some(Action::CreateFolder));
+    assert_eq!(config.keys.action_for('a'), Some(Action::Create));
+}

@@ -53,6 +53,11 @@ pub(in crate::ui) fn render_help_overlay(
         } else {
             ""
         };
+    let create_mode_key = if kb.matches_cancel_key(search_tab) {
+        ""
+    } else {
+        "Tab (in create)"
+    };
     let search_entries = entries([
         keys.action(&kb.search_folders, "search folders"),
         keys.action(&kb.search_files, "search files"),
@@ -69,7 +74,9 @@ pub(in crate::ui) fn render_help_overlay(
     let files_entries = entries([
         keys.action(&kb.cancel, "cancel / close"),
         keys.action(&kb.create, "create file or folder"),
+        keys.action(&kb.create_folder, "create folder"),
         e("/… or …/", "folder in create prompt"),
+        e(create_mode_key, "switch files/folders in create"),
         e("Alt/Shift+Enter", "add line in create prompt"),
         keys.action(&kb.trash, "trash (delete if in trash)"),
         keys.action(&kb.delete_permanently, "delete permanently"),

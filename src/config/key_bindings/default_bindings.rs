@@ -44,6 +44,7 @@ impl Default for KeyBindings {
                 KeySpec::shift_named(NamedKey::Delete),
             ]),
             create: KeyList::one('a'),
+            create_folder: KeyList(Vec::new()),
             rename: KeyList(vec![
                 KeySpec::char('r'),
                 KeySpec::named(NamedKey::Function(2)),

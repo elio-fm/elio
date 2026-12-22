@@ -9,6 +9,8 @@ pub(crate) struct CreateOverlay {
     pub(crate) preferred_col: usize,
     pub(crate) scroll_top_override: Option<usize>,
     pub(crate) line_errors: Vec<Option<String>>,
+    /// Lines without a leading or trailing `/` become folders instead of files.
+    pub(crate) folders: bool,
 }
 
 pub(crate) struct CreateCompletion {
@@ -22,14 +24,20 @@ struct ParsedCreateItem {
     is_dir: bool,
 }
 
-fn parse_create_line(line: &str) -> ParsedCreateItem {
-    let is_dir = line.starts_with('/') || line.ends_with('/');
+/// A leading or trailing `/` always makes a folder; other lines follow the
+/// prompt's mode.
+fn parse_create_line(line: &str, folders: bool) -> ParsedCreateItem {
+    let is_dir = folders || line_is_explicit_folder(line);
     let name = line.trim_matches('/').to_string();
     ParsedCreateItem {
         raw: line.to_string(),
         name,
         is_dir,
     }
+}
+
+fn line_is_explicit_folder(line: &str) -> bool {
+    line.starts_with('/') || line.ends_with('/')
 }
 
 fn validate_parsed_item(item: &ParsedCreateItem, cwd: &Path) -> Option<String> {
@@ -54,7 +62,7 @@ impl FileOperationsState {
         self.create = None;
     }
 
-    pub(crate) fn open_create_prompt(&mut self) {
+    pub(crate) fn open_create_prompt(&mut self, folders: bool) {
         self.create = Some(CreateOverlay {
             lines: vec![String::new()],
             cursor_line: 0,
@@ -62,7 +70,17 @@ impl FileOperationsState {
             preferred_col: 0,
             scroll_top_override: None,
             line_errors: vec![None],
+            folders,
         });
+    }
+
+    /// Switches new items between files and folders. Lines with a leading or
+    /// trailing `/` stay folders either way.
+    pub(crate) fn toggle_create_folders(&mut self) {
+        if let Some(c) = &mut self.create {
+            c.folders = !c.folders;
+            c.line_errors.iter_mut().for_each(|error| *error = None);
+        }
     }
 }
 
@@ -77,7 +95,7 @@ impl FileOperationsState {
             .iter()
             .enumerate()
             .filter(|(_, line)| !line.trim().is_empty())
-            .map(|(index, line)| (index, parse_create_line(line)))
+            .map(|(index, line)| (index, parse_create_line(line, c.folders)))
             .collect();
 
         if items.is_empty() {
@@ -222,26 +240,26 @@ impl FileOperationsState {
         self.create.as_ref().map_or(0, |c| c.cursor_col)
     }
 
+    /// Whether lines without a `/` become folders.
+    pub fn create_folders(&self) -> bool {
+        self.create.as_ref().is_some_and(|c| c.folders)
+    }
+
+    /// Whether `line` would be created as a folder.
+    pub fn create_line_is_folder(&self, line: &str) -> bool {
+        self.create_folders() || line_is_explicit_folder(line)
+    }
+
     pub fn create_title(&self) -> String {
         let Some(c) = &self.create else {
             return "Create".to_string();
         };
-        let files = c
+        let (dirs, files): (Vec<_>, Vec<_>) = c
             .lines
             .iter()
-            .filter(|line| {
-                let trimmed = line.trim();
-                !trimmed.is_empty() && !trimmed.starts_with('/') && !trimmed.ends_with('/')
-            })
-            .count();
-        let dirs = c
-            .lines
-            .iter()
-            .filter(|line| {
-                let trimmed = line.trim();
-                !trimmed.is_empty() && (trimmed.starts_with('/') || trimmed.ends_with('/'))
-            })
-            .count();
+            .filter(|line| !line.trim().is_empty())
+            .partition(|line| parse_create_line(line, c.folders).is_dir);
+        let (files, dirs) = (files.len(), dirs.len());
         match (files, dirs) {
             (0, 0) => "Create".to_string(),
             (f, 0) => format!("Create {} file{}", f, if f == 1 { "" } else { "s" }),
