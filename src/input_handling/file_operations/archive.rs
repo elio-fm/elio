@@ -40,6 +40,34 @@ impl App {
         Ok(())
     }
 
+    /// Extracts `paths` for an `[open]` rule with `builtin = "extract"`, as one
+    /// batch, through the same checks, password prompt and progress as the
+    /// `extract_archive` key action, which also clears the selection once the
+    /// extraction starts. Returns whether the extraction started; otherwise
+    /// the reason is in the status bar.
+    pub(crate) fn extract_archives_from_open(&mut self, paths: Vec<PathBuf>) -> bool {
+        if crate::filesystem::is_in_recycle_bin(&self.file_browser.cwd) {
+            self.status = "Cannot extract into the Recycle Bin".to_string();
+            return false;
+        }
+        match self
+            .file_operations
+            .prepare_archive_extract(paths, true, false)
+        {
+            crate::file_operations::ArchiveExtractPreparation::Ready(request) => {
+                let started = self.start_archive_extract(request);
+                if started {
+                    self.file_browser.selected_paths.clear();
+                }
+                started
+            }
+            crate::file_operations::ArchiveExtractPreparation::Rejected(status) => {
+                self.status = status;
+                false
+            }
+        }
+    }
+
     fn start_archive_extract(
         &mut self,
         request: crate::file_operations::ArchiveExtractRequest,

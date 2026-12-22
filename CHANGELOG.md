@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `chip` and `completion` to `[custom] actions`: a status bar chip with configurable text, background and text colors while a background action runs, and a status message when it finishes successfully.
 - Added image preview support for Rex. ([#440])
 - Added the `paste_force` key action (unbound by default): it pastes yanked or cut items like `paste`, but replaces items that already exist instead of adding a `_N` suffix. Files are overwritten, folders are merged, and an item of a different kind is replaced. A copy into the item's own folder still gets a `_N` suffix. ([#430])
+- Added `builtin = "extract"` to `[open]` rules: archives opened with `Enter` or `o` are extracted with elio's built-in extractor, like the `extract_archive` key. Files it cannot extract go on to the next matching rule or the system opener. ([#411])
 
 ### Fixed
 
@@ -483,6 +484,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#421]: https://github.com/elio-fm/elio/pull/421
 [#420]: https://github.com/elio-fm/elio/discussions/420
 [#416]: https://github.com/elio-fm/elio/issues/416
+[#411]: https://github.com/elio-fm/elio/issues/411
 [#410]: https://github.com/elio-fm/elio/issues/410
 [#404]: https://github.com/elio-fm/elio/issues/404
 [#403]: https://github.com/elio-fm/elio/issues/403

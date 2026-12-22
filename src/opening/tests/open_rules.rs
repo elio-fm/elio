@@ -128,3 +128,122 @@ fn appends_paths_to_matching_command_group() {
         }]
     );
 }
+
+fn file_entry(path: &str) -> Entry {
+    entry(path, EntryKind::File)
+}
+
+fn entry(path: &str, kind: EntryKind) -> Entry {
+    Entry {
+        path: PathBuf::from(path),
+        name: path.to_string(),
+        name_key: path.to_lowercase(),
+        kind,
+        ..Entry::default()
+    }
+}
+
+fn rule(exts: &[&str], handler: OpenHandler) -> OpenRule {
+    OpenRule {
+        types: Vec::new(),
+        exts: exts.iter().map(|ext| ext.to_string()).collect(),
+        platforms: Vec::new(),
+        handler,
+    }
+}
+
+fn extract_rule(exts: &[&str]) -> OpenRule {
+    rule(exts, OpenHandler::Builtin(OpenBuiltin::Extract))
+}
+
+fn command_rule(exts: &[&str], command: &str) -> OpenRule {
+    rule(
+        exts,
+        OpenHandler::Command {
+            command: command.to_string(),
+            terminal: false,
+        },
+    )
+}
+
+#[test]
+fn builtin_extract_rule_batches_every_matching_archive() {
+    let rules = [
+        extract_rule(&["zip", "7z", "gz"]),
+        command_rule(&["txt"], "hx"),
+    ];
+    let entries = [
+        file_entry("a.zip"),
+        file_entry("notes.txt"),
+        file_entry("b.tar.gz"),
+        file_entry("c.7z"),
+    ];
+
+    let plans = plans_for_entries_with_rules(&entries, &rules, OpenPlatform::Linux)
+        .expect("plans should build");
+
+    assert_eq!(
+        plans,
+        vec![
+            OpenPlan::Extract {
+                paths: vec![
+                    PathBuf::from("a.zip"),
+                    PathBuf::from("b.tar.gz"),
+                    PathBuf::from("c.7z"),
+                ],
+            },
+            OpenPlan::Detached {
+                program: "hx".to_string(),
+                args: vec!["notes.txt".to_string()],
+            },
+        ]
+    );
+}
+
+#[test]
+fn builtin_extract_rule_leaves_items_it_cannot_extract_to_later_rules() {
+    let rules = [
+        extract_rule(&["gz", "zip"]),
+        command_rule(&["gz"], "zcat-viewer"),
+    ];
+    let entries = [
+        file_entry("log.gz"),
+        file_entry("plain.zip"),
+        entry("folder.zip", EntryKind::Directory),
+    ];
+
+    let plans = plans_for_entries_with_rules(&entries, &rules, OpenPlatform::Linux)
+        .expect("plans should build");
+
+    assert_eq!(
+        plans,
+        vec![
+            OpenPlan::Detached {
+                program: "zcat-viewer".to_string(),
+                args: vec!["log.gz".to_string()],
+            },
+            OpenPlan::Extract {
+                paths: vec![PathBuf::from("plain.zip")],
+            },
+            OpenPlan::System {
+                paths: vec![PathBuf::from("folder.zip")],
+            },
+        ]
+    );
+}
+
+#[test]
+fn builtin_extract_rule_respects_its_platform() {
+    let mut rule = extract_rule(&["zip"]);
+    rule.platforms = vec![OpenPlatform::Windows];
+
+    let plans = plans_for_entries_with_rules(&[file_entry("a.zip")], &[rule], OpenPlatform::Linux)
+        .expect("plans should build");
+
+    assert_eq!(
+        plans,
+        vec![OpenPlan::System {
+            paths: vec![PathBuf::from("a.zip")],
+        }]
+    );
+}

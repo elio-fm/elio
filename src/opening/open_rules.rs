@@ -1,16 +1,28 @@
 use std::{ffi::OsString, path::PathBuf};
 
 use crate::{
-    config::{self, OpenPlatform, OpenRule, OpenTargetType},
+    config::{self, OpenBuiltin, OpenHandler, OpenPlatform, OpenRule, OpenTargetType},
     file_classification::{self, FileClass, PreviewKind},
     filesystem::{Entry, EntryKind},
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum OpenPlan {
-    System { paths: Vec<PathBuf> },
-    Detached { program: String, args: Vec<String> },
-    Terminal { program: String, args: Vec<String> },
+    System {
+        paths: Vec<PathBuf>,
+    },
+    Detached {
+        program: String,
+        args: Vec<String>,
+    },
+    Terminal {
+        program: String,
+        args: Vec<String>,
+    },
+    /// Archives for elio's built-in extractor, as one batch.
+    Extract {
+        paths: Vec<PathBuf>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -21,36 +33,64 @@ struct CommandTemplate {
 }
 
 pub(crate) fn plans_for_entries(entries: &[Entry]) -> Result<Vec<OpenPlan>, String> {
+    plans_for_entries_with_rules(entries, &config::open().rules, OpenPlatform::current())
+}
+
+fn plans_for_entries_with_rules(
+    entries: &[Entry],
+    rules: &[OpenRule],
+    platform: OpenPlatform,
+) -> Result<Vec<OpenPlan>, String> {
     let mut plans = Vec::new();
-    let current_platform = OpenPlatform::current();
     for entry in entries {
-        let Some(rule) = matching_rule(entry, current_platform) else {
+        let Some(rule) = matching_rule(rules, entry, platform) else {
             push_system(&mut plans, entry.path.clone());
             continue;
         };
-        let command = command_template(&rule.command)?;
-        if command.has_path_placeholder {
-            let args = expand_args(&command.args, std::slice::from_ref(&entry.path));
-            push_command_plan(&mut plans, rule.terminal, command.program, args, false);
-        } else {
-            let mut args = command.args;
-            args.push(entry.path.to_string_lossy().into_owned());
-            push_command_plan(&mut plans, rule.terminal, command.program, args, true);
+        match &rule.handler {
+            OpenHandler::Builtin(OpenBuiltin::Extract) => {
+                push_extract(&mut plans, entry.path.clone());
+            }
+            OpenHandler::Command { command, terminal } => {
+                let command = command_template(command)?;
+                if command.has_path_placeholder {
+                    let args = expand_args(&command.args, std::slice::from_ref(&entry.path));
+                    push_command_plan(&mut plans, *terminal, command.program, args, false);
+                } else {
+                    let mut args = command.args;
+                    args.push(entry.path.to_string_lossy().into_owned());
+                    push_command_plan(&mut plans, *terminal, command.program, args, true);
+                }
+            }
         }
     }
     Ok(plans)
 }
 
-fn matching_rule(entry: &Entry, platform: OpenPlatform) -> Option<&'static OpenRule> {
-    config::open()
-        .rules
+fn matching_rule<'a>(
+    rules: &'a [OpenRule],
+    entry: &Entry,
+    platform: OpenPlatform,
+) -> Option<&'a OpenRule> {
+    rules
         .iter()
-        .find(|rule| rule_matches(rule, entry, platform))
+        .find(|rule| rule_matches(rule, entry, platform) && handler_accepts(&rule.handler, entry))
 }
 
 fn rule_matches(rule: &OpenRule, entry: &Entry, platform: OpenPlatform) -> bool {
     (rule.platforms.is_empty() || rule.platforms.contains(&platform))
         && entry_matches_filters(entry, &rule.types, &rule.exts)
+}
+
+/// Built-in openers skip items they cannot handle, so the next matching rule
+/// or the system opener gets them instead.
+fn handler_accepts(handler: &OpenHandler, entry: &Entry) -> bool {
+    match handler {
+        OpenHandler::Command { .. } => true,
+        OpenHandler::Builtin(OpenBuiltin::Extract) => {
+            entry.kind != EntryKind::Directory && crate::archive::can_extract(&entry.path)
+        }
+    }
 }
 
 /// Whether `entry` passes `type` / `ext` matchers as used by `[open]` rules
@@ -286,6 +326,19 @@ fn push_system(plans: &mut Vec<OpenPlan>, path: PathBuf) {
         paths.push(path);
     } else {
         plans.push(OpenPlan::System { paths: vec![path] });
+    }
+}
+
+/// All extractable items go into one batch, wherever they appear among the
+/// targets, so the extractor reports them together.
+fn push_extract(plans: &mut Vec<OpenPlan>, path: PathBuf) {
+    if let Some(paths) = plans.iter_mut().find_map(|plan| match plan {
+        OpenPlan::Extract { paths } => Some(paths),
+        _ => None,
+    }) {
+        paths.push(path);
+    } else {
+        plans.push(OpenPlan::Extract { paths: vec![path] });
     }
 }
 

@@ -102,9 +102,13 @@
 # the path inside an argument; then bulk opens run once per path.
 # Use terminal = true for terminal apps so elio suspends, waits, and restores.
 # For Windows paths with backslashes, prefer TOML literal strings.
+# Instead of command, a rule can use one of elio's built-in openers:
+#   builtin = "extract"  extracts archives with elio's own extractor, like the
+#                        extract_archive key (other files go on to later rules)
 #
 # [open]
 # rules = [
+#   { type = "archive", builtin = "extract" },
 #   { ext = "md", command = "markdown-app", platform = "linux" },
 #   { type = ["text", "code", "config"], command = "$EDITOR", terminal = true },
 #   { ext = "pdf", command = "pdf-app", platform = ["linux", "bsd"] },

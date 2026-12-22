@@ -231,6 +231,11 @@ impl From<anyhow::Error> for ExtractError {
 
 pub(super) type ExtractResult<T> = std::result::Result<T, ExtractError>;
 
+/// Whether elio's extractor recognizes `path` as an archive it can extract.
+pub(crate) fn can_extract(path: &Path) -> bool {
+    ExtractFormat::detect(path).is_some()
+}
+
 pub(crate) fn plan_extract(path: &Path) -> Result<ExtractPlan> {
     let format =
         ExtractFormat::detect(path).ok_or_else(|| anyhow!(ExtractFormat::SUPPORTED_MESSAGE))?;

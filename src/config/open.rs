@@ -11,8 +11,25 @@ pub(crate) struct OpenRule {
     pub types: Vec<OpenTargetType>,
     pub exts: Vec<String>,
     pub platforms: Vec<OpenPlatform>,
-    pub command: String,
-    pub terminal: bool,
+    pub handler: OpenHandler,
+}
+
+/// What an `[open]` rule does with the items it matches.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum OpenHandler {
+    /// `command = "..."`, optionally with `terminal = true`.
+    Command { command: String, terminal: bool },
+    /// `builtin = "..."`: one of elio's built-in openers.
+    Builtin(OpenBuiltin),
+}
+
+/// Built-in openers available to `[open]` rules. They are separate from key
+/// binding actions on purpose: only the ones listed here can open a file.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum OpenBuiltin {
+    /// Extract archives with elio's own extractor, like the `extract_archive`
+    /// key action.
+    Extract,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,7 +85,7 @@ impl OpenConfig {
 
 impl OpenRule {
     fn from_toml_value(value: &toml::Value, field_name: &str) -> Option<Self> {
-        const FIELDS: &[&str] = &["type", "ext", "platform", "command", "terminal"];
+        const FIELDS: &[&str] = &["type", "ext", "platform", "command", "terminal", "builtin"];
 
         let toml::Value::Table(table) = value else {
             eprintln!("elio: {field_name}: expected an open rule object; skipping rule");
@@ -78,7 +95,7 @@ impl OpenRule {
         for key in table.keys() {
             if !FIELDS.contains(&key.as_str()) {
                 eprintln!(
-                    "elio: {field_name}: unknown field {key:?}; expected type, ext, platform, command, terminal; skipping rule"
+                    "elio: {field_name}: unknown field {key:?}; expected type, ext, platform, command, terminal, builtin; skipping rule"
                 );
                 return None;
             }
@@ -96,25 +113,64 @@ impl OpenRule {
             return None;
         }
 
-        let command = table
-            .get("command")
-            .and_then(toml::Value::as_str)
-            .map(str::trim)
-            .filter(|command| !command.is_empty());
-        let Some(command) = command else {
-            eprintln!(
-                "elio: {field_name}: open rules require a non-empty string command; skipping rule"
-            );
-            return None;
-        };
+        let handler = parse_handler(table, field_name, terminal)?;
 
         Some(Self {
             types,
             exts,
             platforms,
-            command: command.to_string(),
-            terminal,
+            handler,
         })
+    }
+}
+
+fn parse_handler(
+    table: &toml::map::Map<String, toml::Value>,
+    field_name: &str,
+    terminal: bool,
+) -> Option<OpenHandler> {
+    match (table.get("command"), table.get("builtin")) {
+        (Some(_), Some(_)) => {
+            eprintln!(
+                "elio: {field_name}: open rules take either command or builtin, not both; skipping rule"
+            );
+            None
+        }
+        (None, Some(builtin)) => {
+            let Some(name) = builtin.as_str() else {
+                eprintln!("elio: {field_name}: builtin must be a string; skipping rule");
+                return None;
+            };
+            let Some(builtin) = OpenBuiltin::parse(name) else {
+                eprintln!(
+                    "elio: {field_name}: unknown builtin {name:?}; expected extract; skipping rule"
+                );
+                return None;
+            };
+            if terminal {
+                eprintln!(
+                    "elio: {field_name}: terminal only applies to command rules; skipping rule"
+                );
+                return None;
+            }
+            Some(OpenHandler::Builtin(builtin))
+        }
+        (command, None) => {
+            let command = command
+                .and_then(toml::Value::as_str)
+                .map(str::trim)
+                .filter(|command| !command.is_empty());
+            let Some(command) = command else {
+                eprintln!(
+                    "elio: {field_name}: open rules require a non-empty string command or a builtin; skipping rule"
+                );
+                return None;
+            };
+            Some(OpenHandler::Command {
+                command: command.to_string(),
+                terminal,
+            })
+        }
     }
 }
 
@@ -214,6 +270,15 @@ impl OpenTargetType {
             "font" => Some(Self::Font),
             "data" => Some(Self::Data),
             "file" => Some(Self::File),
+            _ => None,
+        }
+    }
+}
+
+impl OpenBuiltin {
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "extract" => Some(Self::Extract),
             _ => None,
         }
     }

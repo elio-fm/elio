@@ -11,5 +11,5 @@ pub(crate) use self::creation::{
     normalize_archive_output_name, plan_create_archive,
 };
 pub(crate) use self::extraction::{
-    ArchivePassword, ExtractError, extract_archive_with_password, plan_extract,
+    ArchivePassword, ExtractError, can_extract, extract_archive_with_password, plan_extract,
 };
