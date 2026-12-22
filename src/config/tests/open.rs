@@ -26,8 +26,13 @@ rules = [
         vec![OpenTargetType::Text, OpenTargetType::Code]
     );
     assert_eq!(config.open.rules[0].exts, vec!["md"]);
-    assert_eq!(config.open.rules[0].command, "$EDITOR");
-    assert!(config.open.rules[0].terminal);
+    assert_eq!(
+        config.open.rules[0].handler,
+        OpenHandler::Command {
+            command: "$EDITOR".to_string(),
+            terminal: true,
+        }
+    );
 
     assert_eq!(config.open.rules[1].exts, vec!["pdf", "epub"]);
     assert_eq!(config.open.rules[1].platforms, vec![OpenPlatform::Macos]);
@@ -57,7 +62,7 @@ rules = [
 
     assert_eq!(config.open.rules.len(), 1);
     assert_eq!(config.open.rules[0].exts, vec!["txt"]);
-    assert_eq!(config.open.rules[0].command, "hx");
+    assert_eq!(config.open.rules[0].handler, command_handler("hx"));
 }
 
 #[test]
@@ -75,7 +80,7 @@ rules = [
 
     assert_eq!(config.open.rules.len(), 1);
     assert_eq!(config.open.rules[0].exts, vec!["txt"]);
-    assert_eq!(config.open.rules[0].command, "hx");
+    assert_eq!(config.open.rules[0].handler, command_handler("hx"));
 }
 
 #[test]
@@ -93,5 +98,61 @@ rules = [
 
     assert_eq!(config.open.rules.len(), 1);
     assert_eq!(config.open.rules[0].exts, vec!["txt"]);
-    assert_eq!(config.open.rules[0].command, "hx");
+    assert_eq!(config.open.rules[0].handler, command_handler("hx"));
+}
+
+fn command_handler(command: &str) -> OpenHandler {
+    OpenHandler::Command {
+        command: command.to_string(),
+        terminal: false,
+    }
+}
+
+#[test]
+fn config_parses_builtin_open_rules() {
+    let config = Config::from_str(
+        r#"
+[open]
+rules = [
+  { type = "archive", builtin = "extract" },
+  { ext = ["zip", "7z"], builtin = "Extract", platform = "linux" },
+]
+"#,
+    )
+    .expect("config should parse");
+
+    assert_eq!(config.open.rules.len(), 2);
+    assert_eq!(config.open.rules[0].types, vec![OpenTargetType::Archive]);
+    assert_eq!(
+        config.open.rules[0].handler,
+        OpenHandler::Builtin(OpenBuiltin::Extract)
+    );
+    assert_eq!(config.open.rules[1].exts, vec!["zip", "7z"]);
+    assert_eq!(
+        config.open.rules[1].handler,
+        OpenHandler::Builtin(OpenBuiltin::Extract)
+    );
+}
+
+#[test]
+fn config_skips_invalid_builtin_open_rules_without_dropping_valid_rules() {
+    let config = Config::from_str(
+        r#"
+[open]
+rules = [
+  { type = "archive", builtin = "extract", command = "unar" },
+  { type = "archive", builtin = "extract_archive" },
+  { type = "archive", builtin = "" },
+  { type = "archive", builtin = ["extract"] },
+  { type = "archive", builtin = "extract", terminal = true },
+  { builtin = "extract" },
+  { ext = "txt", command = "hx" },
+]
+"#,
+    )
+    .expect("config should parse");
+
+    assert_eq!(config.open.rules.len(), 1);
+    assert_eq!(config.open.rules[0].exts, vec!["txt"]);
+    assert_eq!(config.open.rules[0].handler, command_handler("hx"));
 }

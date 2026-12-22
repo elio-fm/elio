@@ -23,7 +23,7 @@ pub(crate) use self::{
     },
     layout::{LayoutConfig, PaneWeights},
     loading::{config_dir, config_path},
-    open::{OpenConfig, OpenPlatform, OpenRule, OpenTargetType},
+    open::{OpenBuiltin, OpenConfig, OpenHandler, OpenPlatform, OpenRule, OpenTargetType},
     places::{BuiltinPlace, PlaceEntrySpec, PlacesConfig},
     portal::{ConfigurePortalTerminal, PortalConfig, ensure_portal_terminal},
     preview::PreviewConfig,

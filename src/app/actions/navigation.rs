@@ -498,15 +498,28 @@ impl App {
         true
     }
 
-    fn run_open_plans(&mut self, plans: Vec<crate::opening::OpenPlan>) -> Result<()> {
+    pub(crate) fn run_open_plans(&mut self, plans: Vec<crate::opening::OpenPlan>) -> Result<()> {
         let mut opened = 0usize;
         let mut total = 0usize;
         let mut last_error = None;
         let mut terminal_commands = Vec::new();
         let mut detached_started = false;
+        let mut extract_status = None;
+        let only_extract = plans
+            .iter()
+            .all(|plan| matches!(plan, crate::opening::OpenPlan::Extract { .. }));
 
         for plan in plans {
             match plan {
+                crate::opening::OpenPlan::Extract { paths } => {
+                    let count = paths.len();
+                    total += count;
+                    if self.extract_archives_from_open(paths) {
+                        opened += count;
+                    } else {
+                        extract_status = Some(std::mem::take(&mut self.status));
+                    }
+                }
                 crate::opening::OpenPlan::System { paths } => {
                     total += paths.len();
                     for path in &paths {
@@ -532,6 +545,15 @@ impl App {
                     terminal_commands.push((program, args));
                 }
             }
+        }
+
+        if only_extract {
+            // The extractor reports its own progress and result.
+            self.status = extract_status.unwrap_or_default();
+            return Ok(());
+        }
+        if let Some(error) = extract_status {
+            last_error.get_or_insert(error);
         }
 
         if !terminal_commands.is_empty() {

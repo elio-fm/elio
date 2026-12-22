@@ -798,3 +798,63 @@ fn type_archive_password(app: &mut App, password: &str) {
             .expect("password character should be handled");
     }
 }
+
+#[test]
+fn builtin_extract_open_plan_extracts_through_the_regular_extractor() {
+    let root = temp_path("extract-open-builtin");
+    fs::create_dir_all(&root).expect("failed to create temp root");
+    let alpha = root.join("alpha.zip");
+    let beta = root.join("beta.zip");
+    write_binary_zip_entries(&alpha, &[("file.txt", b"alpha")]);
+    write_binary_zip_entries(&beta, &[("file.txt", b"beta")]);
+
+    let mut app = App::new_at(root.clone()).expect("failed to create app");
+    wait_for_directory_load(&mut app);
+    app.file_browser.selected_paths.insert(alpha.clone());
+    app.file_browser.selected_paths.insert(beta.clone());
+
+    app.run_open_plans(vec![crate::opening::OpenPlan::Extract {
+        paths: vec![alpha, beta],
+    }])
+    .expect("open plans should run");
+    assert!(app.file_operations.archive_extract_progress().is_some());
+    assert_eq!(app.status_message(), "");
+
+    for _ in 0..200 {
+        let _ = app.process_background_jobs();
+        if app.file_operations.archive_extract_progress().is_none() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    wait_for_directory_load(&mut app);
+
+    assert_eq!(fs::read_to_string(root.join("file.txt")).unwrap(), "alpha");
+    assert_eq!(fs::read_to_string(root.join("file.txt_1")).unwrap(), "beta");
+    assert_eq!(app.status_message(), "Extracted 2 archives");
+    assert!(
+        app.file_browser.selected_paths.is_empty(),
+        "selected archives should be consumed, as with the extract_archive key"
+    );
+
+    cleanup_app_temp_root(app, root);
+}
+
+#[test]
+fn builtin_extract_open_plan_reports_why_it_did_not_start() {
+    let bin = temp_path("extract-open-builtin-recycle-bin");
+    fs::create_dir_all(&bin).expect("failed to create bin");
+    let _bin = crate::filesystem::override_recycle_bin_for_test(&bin);
+    let mut app = App::new_at(bin.clone()).expect("failed to create app");
+    app.file_browser.cwd = bin.clone();
+
+    app.run_open_plans(vec![crate::opening::OpenPlan::Extract {
+        paths: vec![bin.join("sample.zip")],
+    }])
+    .expect("open plans should run");
+
+    assert!(app.file_operations.archive_extract_progress().is_none());
+    assert_eq!(app.status_message(), "Cannot extract into the Recycle Bin");
+
+    cleanup_app_temp_root(app, bin);
+}
