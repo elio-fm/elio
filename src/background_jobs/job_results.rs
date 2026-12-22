@@ -155,6 +155,14 @@ pub(crate) struct PdfProbeBuild {
 }
 
 #[derive(Debug)]
+pub(crate) struct OfficePdfBuild {
+    pub(crate) path: PathBuf,
+    pub(crate) size: u64,
+    pub(crate) modified: Option<SystemTime>,
+    pub(crate) result: Result<PathBuf, String>,
+}
+
+#[derive(Debug)]
 pub(crate) struct PdfRenderBuild {
     pub(crate) path: PathBuf,
     pub(crate) size: u64,
@@ -268,6 +276,7 @@ pub(crate) enum JobResult {
     ImagePrepare(ImagePrepareBuild),
     PdfProbe(PdfProbeBuild),
     PdfRender(PdfRenderBuild),
+    OfficePdf(OfficePdfBuild),
     SearchBatch(SearchBatchBuild),
     Search(SearchBuild),
     DuplicateScanBatch(DuplicateScanBatchBuild),

@@ -31,6 +31,7 @@ use super::{
         duplicate_finder::DuplicateFinderPool,
         fuzzy_finder::FuzzyFinderPool,
         git_status::GitStatusPool,
+        office_pdf_conversion::OfficePdfPool,
         pdf_page_inspection::PdfProbePool,
         pdf_page_rendering::PdfRenderPool,
         preview_building::PreviewPool,
@@ -80,6 +81,7 @@ pub(crate) struct JobScheduler {
     image_prepare: ImagePreparePool,
     pdf_probe: PdfProbePool,
     pdf_render: PdfRenderPool,
+    office_pdf: OfficePdfPool,
     search: FuzzyFinderPool,
     duplicates: DuplicateFinderPool,
     preview: PreviewPool,
@@ -152,6 +154,7 @@ impl JobScheduler {
                 config.pdf_render_queue_limit,
                 result_tx.clone(),
             ),
+            office_pdf: OfficePdfPool::new(result_tx.clone()),
             search: FuzzyFinderPool::new(
                 config.search_worker_count,
                 result_tx.clone(),
@@ -249,6 +252,10 @@ impl JobScheduler {
         priority: PdfJobPriority,
     ) -> bool {
         self.pdf_render.submit(request, priority)
+    }
+
+    pub(crate) fn submit_office_pdf(&self, request: OfficePdfRequest) -> bool {
+        self.office_pdf.submit(request)
     }
 
     pub(crate) fn clear_pending_pdf_jobs(&self) {
@@ -377,6 +384,7 @@ impl JobScheduler {
             || self.image_prepare.has_pending_work()
             || self.pdf_probe.has_pending_work()
             || self.pdf_render.has_pending_work()
+            || self.office_pdf.has_pending_work()
             || self.search.has_pending_work()
             || self.duplicates.has_pending_work()
             || self.preview.has_pending_work()

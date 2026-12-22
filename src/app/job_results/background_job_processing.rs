@@ -54,6 +54,7 @@ impl App {
                 }
                 JobResult::PdfProbe(build) => self.apply_pdf_probe_job_result(build),
                 JobResult::PdfRender(build) => self.apply_pdf_render_job_result(build),
+                JobResult::OfficePdf(build) => self.apply_office_pdf_build(build),
                 JobResult::ImagePrepare(build) => self.apply_image_prepare_job_result(build),
                 JobResult::SearchBatch(build) => self.apply_search_batch_job_result(build),
                 JobResult::Search(build) => self.apply_search_job_result(build),

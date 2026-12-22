@@ -135,8 +135,15 @@ impl App {
                 self.cached_preview_for(&entry, &preview_options)
                     .or_else(|| self.stale_cached_preview_for(&entry, &preview_options))
                     .unwrap_or_else(|| {
-                        PreviewContent::new(PreviewKind::Document, Vec::new())
-                            .with_detail("PDF document")
+                        PreviewContent::new(PreviewKind::Document, Vec::new()).with_detail(
+                            if crate::preview::documents::office_pdf::is_office_document(
+                                &entry.path,
+                            ) {
+                                "Office document"
+                            } else {
+                                "PDF document"
+                            },
+                        )
                     })
             }
             Some(entry) => {

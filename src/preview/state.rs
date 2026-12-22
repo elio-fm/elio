@@ -187,6 +187,11 @@ pub(crate) struct EpubSession {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PdfPreviewState {
     pub(crate) pdf_tools_available: bool,
+    /// `soffice` is installed, so office documents get PDF previews.
+    pub(crate) office_tools_available: bool,
+    /// Office document version → its converted PDF.
+    pub(crate) office_pdfs: HashMap<PdfDocumentKey, PdfDocumentKey>,
+    pub(crate) failed_office_conversions: HashSet<PdfDocumentKey>,
     pub(crate) session: Option<PdfSession>,
     pub(crate) document_page_counts: HashMap<PdfDocumentKey, usize>,
     pub(crate) document_authors: HashMap<PdfDocumentKey, String>,
@@ -211,6 +216,8 @@ pub(crate) struct PdfSession {
     pub(crate) modified: Option<SystemTime>,
     pub(crate) current_page: usize,
     pub(crate) total_pages: Option<usize>,
+    /// The office document this PDF was converted from.
+    pub(crate) source: Option<PdfDocumentKey>,
 }
 
 /// The paginated-preview position owned by one browser tab.
