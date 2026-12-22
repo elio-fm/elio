@@ -9,13 +9,24 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 
 impl App {
     pub(crate) fn open_create_prompt(&mut self) {
+        self.open_create_prompt_for(false);
+    }
+
+    /// Opens the create prompt with new lines as folders, so no trailing `/`
+    /// is needed.
+    pub(crate) fn open_create_folder_prompt(&mut self) {
+        self.open_create_prompt_for(true);
+    }
+
+    /// Tab switches between files and folders inside the prompt.
+    fn open_create_prompt_for(&mut self, folders: bool) {
         if crate::filesystem::is_in_recycle_bin(&self.file_browser.cwd) {
             self.status = "Cannot create in the Recycle Bin".to_string();
             return;
         }
         self.overlays.help = false;
         self.fuzzy_finder.search = None;
-        self.file_operations.open_create_prompt();
+        self.file_operations.open_create_prompt(folders);
     }
 
     pub(crate) fn confirm_create(&mut self) -> Result<()> {
@@ -197,6 +208,9 @@ impl App {
             }
             KeyCode::Enter if key.modifiers == KeyModifiers::NONE => {
                 self.confirm_create()?;
+            }
+            KeyCode::Tab if key.modifiers.is_empty() => {
+                self.file_operations.toggle_create_folders();
             }
             KeyCode::Left
                 if key.modifiers.contains(KeyModifiers::CONTROL)

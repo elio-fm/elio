@@ -1075,3 +1075,41 @@ fn archive_tree_keeps_focus_and_selection_across_name_edits() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn create_overlay_shows_folder_icons_and_title_in_folders_mode() {
+    let root = temp_path("create-overlay-folder-mode");
+    fs::create_dir_all(&root).expect("failed to create temp root");
+
+    let mut app = App::new_at(root.clone()).expect("app should load temp directory");
+    let mut terminal = Terminal::new(TestBackend::new(90, 24)).expect("terminal should init");
+
+    app.handle_event(Event::Key(KeyEvent::from(KeyCode::Char('a'))))
+        .expect("create overlay should open");
+    for ch in "docs".chars() {
+        app.handle_event(Event::Key(KeyEvent::from(KeyCode::Char(ch))))
+            .expect("typing into create overlay should succeed");
+    }
+    draw_ui(&mut terminal, &mut app);
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(text.contains("Create 1 file"), "{text}");
+    assert!(!text.contains("New items"), "{text}");
+    assert!(!text.contains("Tab"), "{text}");
+
+    app.handle_event(Event::Key(KeyEvent::from(KeyCode::Tab)))
+        .expect("tab should switch the create mode");
+    let state = draw_ui(&mut terminal, &mut app);
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(text.contains("Create 1 folder"), "{text}");
+    assert!(!text.contains("New items"), "{text}");
+    let list_area = state
+        .create_list_area
+        .expect("create list area should be rendered");
+    let icon_cell = &terminal.backend().buffer()[(list_area.x, list_area.y)];
+    assert_eq!(
+        icon_cell.symbol(),
+        crate::theme::path_symbol(&root.join("docs"), true)
+    );
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}

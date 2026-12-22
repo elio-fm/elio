@@ -230,6 +230,7 @@
 # trash                = ["d", "del"]
 # delete_permanently   = ["D", "shift+del"]
 # create               = "a"
+# create_folder        = []        # Open the create prompt with new lines as folders.
 # rename               = ["r", "F2"]
 # rename_in_editor     = ["R", "shift+F2"]
 # restore_from_trash   = "r"

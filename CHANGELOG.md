@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `builtin = "extract"` to `[open]` rules: archives opened with `Enter` or `o` are extracted with elio's built-in extractor, like the `extract_archive` key. Files it cannot extract go on to the next matching rule or the system opener. ([#411])
 - Added rendered previews for office documents (doc, docx, docm, odt, rtf, xls, xlsx, xlsm, ods, ppt, pptx, pptm, odp) when LibreOffice is installed. Each document is converted to PDF once in the background and cached, the metadata preview is shown until the PDF is ready, and pages are browsed like a PDF. ([#442])
 - Added the option to choose which items to include when creating an archive (`C`). Use `Tab` to switch between name and contents, `nav_right`/`nav_left` to expand or collapse folders, and the existing `toggle_selection`, `select_all`, and `clear_selection` actions.
+- Added a files/folders switch to the create prompt: `Tab` makes new lines folders without a trailing `/`, and the title and line icons show which mode is active. A leading or trailing `/` still makes a folder in files mode. Added the `create_folder` key action (unbound by default), which opens the prompt in folders mode.
 
 ### Fixed
 

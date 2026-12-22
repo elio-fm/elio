@@ -746,6 +746,7 @@ impl App {
             Action::Trash => self.open_trash_prompt(),
             Action::DeletePermanently => self.open_delete_permanently_prompt(),
             Action::Create => self.open_create_prompt(),
+            Action::CreateFolder => self.open_create_folder_prompt(),
             Action::Rename => {
                 if !self.file_browser.in_trash && !self.cwd_is_inside_trash_subfolder() {
                     if !self.file_browser.selected_paths.is_empty() {
@@ -1147,6 +1148,7 @@ pub(super) fn fullscreen_preview_exits_then_dispatches(action: crate::config::Ac
             | Action::ShellHere
             | Action::Custom(_)
             | Action::Create
+            | Action::CreateFolder
             | Action::Rename
             | Action::RenameInEditor
             | Action::CreateArchive

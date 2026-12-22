@@ -18,6 +18,7 @@ pub(crate) enum Action {
     Trash,
     DeletePermanently,
     Create,
+    CreateFolder,
     Rename,
     RenameInEditor,
     RestoreFromTrash,
@@ -555,6 +556,7 @@ pub(crate) struct KeyBindings {
     pub trash: KeyList,
     pub delete_permanently: KeyList,
     pub create: KeyList,
+    pub create_folder: KeyList,
     pub rename: KeyList,
     pub rename_in_editor: KeyList,
     pub restore_from_trash: KeyList,
@@ -690,7 +692,7 @@ impl KeyBindings {
             .collect()
     }
 
-    pub(super) fn bindings(&self) -> [(&KeyList, Action); 76] {
+    pub(super) fn bindings(&self) -> [(&KeyList, Action); 77] {
         [
             (&self.clear_selection, Action::ClearSelection),
             (&self.cancel, Action::Cancel),
@@ -708,6 +710,7 @@ impl KeyBindings {
             (&self.trash, Action::Trash),
             (&self.delete_permanently, Action::DeletePermanently),
             (&self.create, Action::Create),
+            (&self.create_folder, Action::CreateFolder),
             (&self.rename, Action::Rename),
             (&self.rename_in_editor, Action::RenameInEditor),
             (&self.restore_from_trash, Action::RestoreFromTrash),

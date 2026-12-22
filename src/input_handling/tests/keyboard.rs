@@ -319,6 +319,7 @@ fn fullscreen_preview_explicit_commands_exit_before_dispatch() {
         Action::Zoxide,
         Action::ShellHere,
         Action::Create,
+        Action::CreateFolder,
         Action::Rename,
         Action::RenameInEditor,
         Action::CreateArchive,

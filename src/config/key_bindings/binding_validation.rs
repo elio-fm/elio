@@ -529,6 +529,12 @@ pub(super) fn resolve_key_overrides(
             override_value: overrides.paste_force,
             default: defaults.paste_force.clone(),
         },
+        RawBinding {
+            name: "create_folder",
+            action: Action::CreateFolder,
+            override_value: overrides.create_folder,
+            default: defaults.create_folder.clone(),
+        },
     ];
 
     // Step 1: parse each override independently, falling back to default on
@@ -628,6 +634,7 @@ pub(super) fn resolve_key_overrides(
         trash: resolved(9),
         delete_permanently: resolved(10),
         create: resolved(11),
+        create_folder: resolved(76),
         rename: resolved(12),
         rename_in_editor: resolved(13),
         restore_from_trash: resolved(14),

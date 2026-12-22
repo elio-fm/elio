@@ -83,7 +83,7 @@ pub(in crate::ui) fn render_create_overlay(
         let line_text = app.file_operations.create_line(line_idx);
         let is_cursor_line = line_idx == cursor_line;
 
-        let is_dir = line_text.starts_with('/') || line_text.ends_with('/');
+        let is_dir = app.file_operations.create_line_is_folder(line_text);
         let clean_name = line_text.trim_matches('/');
         let (icon, icon_color) = if clean_name.is_empty() {
             if is_dir {
