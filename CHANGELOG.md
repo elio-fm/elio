@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added the `paste_force` key action (unbound by default): it pastes yanked or cut items like `paste`, but replaces items that already exist instead of adding a `_N` suffix. Files are overwritten, folders are merged, and an item of a different kind is replaced. A copy into the item's own folder still gets a `_N` suffix. ([#430])
 - Added `builtin = "extract"` to `[open]` rules: archives opened with `Enter` or `o` are extracted with elio's built-in extractor, like the `extract_archive` key. Files it cannot extract go on to the next matching rule or the system opener. ([#411])
 - Added rendered previews for office documents (doc, docx, docm, odt, rtf, xls, xlsx, xlsm, ods, ppt, pptx, pptm, odp) when LibreOffice is installed. Each document is converted to PDF once in the background and cached, the metadata preview is shown until the PDF is ready, and pages are browsed like a PDF. ([#442])
+- Added the option to choose which items to include when creating an archive (`C`). Use `Tab` to switch between name and contents, `nav_right`/`nav_left` to expand or collapse folders, and the existing `toggle_selection`, `select_all`, and `clear_selection` actions.
 
 ### Fixed
 

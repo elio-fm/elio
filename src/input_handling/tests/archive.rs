@@ -733,7 +733,7 @@ fn archive_create_contents_list_scrolls_with_mouse_wheel() {
     }))
     .expect("scroll down should be handled");
 
-    assert_eq!(app.file_operations.archive_create_source_scroll(8), 3);
+    assert_eq!(app.file_operations.archive_create_source_scroll(8), 1);
 
     app.handle_event(Event::Mouse(MouseEvent {
         kind: MouseEventKind::ScrollUp,
@@ -857,4 +857,152 @@ fn builtin_extract_open_plan_reports_why_it_did_not_start() {
     assert_eq!(app.status_message(), "Cannot extract into the Recycle Bin");
 
     cleanup_app_temp_root(app, bin);
+}
+
+#[test]
+fn archive_picker_excludes_build_tree_and_keeps_project_root() {
+    let root = temp_path("archive-picker");
+    let repo = root.join("repo");
+    fs::create_dir_all(repo.join("target/debug")).unwrap();
+    fs::write(repo.join("target/debug/app"), "binary").unwrap();
+    fs::write(repo.join("Cargo.toml"), "manifest").unwrap();
+    let mut app = App::new_at(root.clone()).unwrap();
+    wait_for_directory_load(&mut app);
+    for code in [
+        KeyCode::Char('C'),
+        KeyCode::Tab,
+        KeyCode::Esc,
+        KeyCode::Enter,
+    ] {
+        app.handle_event(Event::Key(code.into())).unwrap();
+    }
+    assert!(app.file_operations.archive_picker_overlay().is_some());
+    assert_eq!(
+        app.file_operations.archive_create_error(),
+        Some("Select items to archive")
+    );
+    app.handle_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('a'),
+        KeyModifiers::CONTROL,
+    )))
+    .unwrap();
+    for code in [KeyCode::Down, KeyCode::Right, KeyCode::Left, KeyCode::Left] {
+        app.handle_event(Event::Key(code.into())).unwrap();
+    }
+    let picker = &app.file_operations.archive_picker_overlay().unwrap().picker;
+    assert_eq!(picker.rows[picker.cursor].path, repo.join("target"));
+    assert!(!picker.rows[picker.cursor].expanded);
+    for code in [
+        KeyCode::Char(' '),
+        KeyCode::Backspace,
+        KeyCode::Left,
+        KeyCode::Right,
+        KeyCode::Tab,
+    ] {
+        app.handle_event(Event::Key(code.into())).unwrap();
+    }
+    assert_eq!(app.file_operations.archive_create_input(), "repo.zip");
+    assert!(app.file_operations.archive_picker_overlay().is_none());
+    app.handle_event(Event::Key(KeyEvent::new(
+        KeyCode::BackTab,
+        KeyModifiers::SHIFT,
+    )))
+    .unwrap();
+    assert!(app.file_operations.archive_picker_overlay().is_some());
+    app.handle_event(Event::Key(KeyCode::Enter.into())).unwrap();
+    assert!(!app.file_operations.archive_create_is_open());
+    for _ in 0..200 {
+        let _ = app.process_background_jobs();
+        if app.file_operations.archive_create_progress().is_none() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let archive = zip::ZipArchive::new(fs::File::open(root.join("repo.zip")).unwrap()).unwrap();
+    assert_eq!(
+        archive
+            .file_names()
+            .map(|name| name.unwrap())
+            .collect::<Vec<_>>(),
+        ["repo/", "repo/Cargo.toml"]
+    );
+    assert!(repo.join("target/debug/app").exists());
+    drop(archive);
+    cleanup_app_temp_root(app, root);
+}
+
+#[test]
+fn archive_contents_escape_clears_then_closes() {
+    let root = temp_path("archive-escape");
+    fs::create_dir_all(root.join("repo/src")).unwrap();
+    let mut app = App::new_at(root.clone()).unwrap();
+    wait_for_directory_load(&mut app);
+    for code in [KeyCode::Char('C'), KeyCode::Tab, KeyCode::Left] {
+        app.handle_event(Event::Key(code.into())).unwrap();
+    }
+    assert_eq!(
+        app.file_operations
+            .archive_picker_overlay()
+            .unwrap()
+            .picker
+            .selected_rows,
+        1
+    );
+    app.handle_event(Event::Key(KeyCode::Esc.into())).unwrap();
+    assert_eq!(
+        app.file_operations
+            .archive_picker_overlay()
+            .unwrap()
+            .picker
+            .selected_rows,
+        0
+    );
+    app.handle_event(Event::Key(KeyCode::Esc.into())).unwrap();
+    assert!(!app.file_operations.archive_create_is_open());
+    cleanup_app_temp_root(app, root);
+}
+
+#[test]
+fn archive_multiple_sources_start_collapsed() {
+    let root = temp_path("archive-multiple");
+    for name in ["one", "two"] {
+        fs::create_dir_all(root.join(name).join("nested")).unwrap();
+    }
+    let mut app = App::new_at(root.clone()).unwrap();
+    wait_for_directory_load(&mut app);
+    app.file_browser.selected_paths.insert(root.join("one"));
+    app.file_browser.selected_paths.insert(root.join("two"));
+    app.open_archive_create_prompt();
+    let picker = &app.file_operations.archive_create_overlay().unwrap().picker;
+    assert_eq!(picker.rows.len(), 2);
+    assert!(picker.rows.iter().all(|row| !row.expanded));
+    assert_eq!(picker.selected_rows, 2);
+    cleanup_app_temp_root(app, root);
+}
+
+#[test]
+fn archive_keyboard_toggle_advances_past_the_subtree_without_wrapping() {
+    let root = temp_path("archive-toggle-advance");
+    let repo = root.join("repo");
+    fs::create_dir_all(repo.join("a/nested")).unwrap();
+    fs::create_dir_all(repo.join("b")).unwrap();
+    fs::write(repo.join("c"), "").unwrap();
+    fs::write(repo.join("d"), "").unwrap();
+    let mut app = App::new_at(root.clone()).unwrap();
+    wait_for_directory_load(&mut app);
+    for code in [
+        KeyCode::Char('C'),
+        KeyCode::Tab,
+        KeyCode::Down,
+        KeyCode::Right,
+    ] {
+        app.handle_event(Event::Key(code.into())).unwrap();
+    }
+    for expected in ["b", "c", "d", "d"] {
+        app.handle_event(Event::Key(KeyCode::Char(' ').into()))
+            .unwrap();
+        let picker = &app.file_operations.archive_picker_overlay().unwrap().picker;
+        assert_eq!(picker.rows[picker.cursor].path, repo.join(expected));
+    }
+    cleanup_app_temp_root(app, root);
 }

@@ -956,3 +956,122 @@ fn chooser_help_overlay_uses_chooser_actions_without_changing_esc() {
 
     fs::remove_dir_all(root).expect("failed to remove temp root");
 }
+
+#[test]
+fn single_archive_item_keeps_its_icon_without_selection_controls() {
+    let root = temp_path("archive-contents");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("main.rs");
+    fs::write(&path, "").unwrap();
+    let mut app = App::new_at(root.clone()).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
+    app.handle_event(Event::Key(KeyCode::Char('C').into()))
+        .unwrap();
+    let list = draw_ui(&mut terminal, &mut app)
+        .archive_create_list_area
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    let text = buffer_text(buffer);
+    assert!(!text.contains("Tab contents"));
+    assert!(!rect_row_text(buffer, list, list.y - 1).contains("1/1"));
+    let palette = theme::palette();
+    let icon = &buffer[(list.x, list.y)];
+    assert_eq!(icon.symbol(), theme::path_symbol(&path, false));
+    assert_eq!(icon.fg, theme::path_color(&path, false, palette));
+    app.handle_event(Event::Key(KeyCode::Tab.into())).unwrap();
+    assert!(app.file_operations.archive_picker_overlay().is_none());
+    app.handle_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: list.x,
+        row: list.y,
+        modifiers: KeyModifiers::CONTROL,
+    }))
+    .unwrap();
+    let picker = &app.file_operations.archive_create_overlay().unwrap().picker;
+    assert!(!picker.focused);
+    assert_eq!(picker.selected_rows, 1);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn archive_tree_keeps_focus_and_selection_across_name_edits() {
+    let root = temp_path("archive-tree");
+    fs::create_dir_all(root.join("repo/build")).unwrap();
+    fs::write(root.join("repo/build/output"), "").unwrap();
+    fs::write(root.join("repo/main.rs"), "").unwrap();
+    let mut app = App::new_at(root.clone()).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
+    let open = KeyEvent::from(KeyCode::Tab);
+    app.handle_event(Event::Key(KeyCode::Char('C').into()))
+        .unwrap();
+    let initial = draw_ui(&mut terminal, &mut app)
+        .archive_create_list_area
+        .unwrap();
+    assert_eq!(initial.height, 3);
+    assert!(buffer_text(terminal.backend().buffer()).contains("Tab contents"));
+    assert_eq!(
+        terminal.backend().buffer()[(initial.x, initial.y)].fg,
+        theme::palette().selection_bar
+    );
+    assert!(rect_row_text(terminal.backend().buffer(), initial, initial.y + 1).contains("build/"));
+    app.handle_event(Event::Key(open)).unwrap();
+    let click = MouseEventKind::Down(MouseButton::Left);
+    let mouse = |app: &mut App, list: Rect, x: u16, y: u16, kind| {
+        app.handle_event(Event::Mouse(MouseEvent {
+            kind,
+            column: list.x + x,
+            row: list.y + y,
+            modifiers: KeyModifiers::NONE,
+        }))
+        .unwrap();
+    };
+    let list = draw_ui(&mut terminal, &mut app)
+        .archive_create_list_area
+        .unwrap();
+    assert_eq!(list, initial);
+    assert!(buffer_text(terminal.backend().buffer()).contains("Tab name  Alt+P add password"));
+    app.handle_event(Event::Key(KeyEvent::new(
+        KeyCode::Char('p'),
+        KeyModifiers::ALT,
+    )))
+    .unwrap();
+    assert!(app.file_operations.archive_password_is_open());
+    app.handle_event(Event::Key(KeyCode::Esc.into())).unwrap();
+    assert!(app.file_operations.archive_picker_overlay().is_some());
+    mouse(&mut app, list, 4, 1, click);
+    let list = draw_ui(&mut terminal, &mut app)
+        .archive_create_list_area
+        .unwrap();
+    assert_eq!(list.height, 4);
+    mouse(&mut app, list, 10, 3, click);
+    let cursor = |app: &App| {
+        app.file_operations
+            .archive_picker_overlay()
+            .unwrap()
+            .picker
+            .cursor
+    };
+    assert_eq!(cursor(&app), 3);
+    mouse(&mut app, list, 10, 3, MouseEventKind::ScrollUp);
+    assert_eq!(cursor(&app), 2);
+    mouse(&mut app, list, 6, 2, click);
+    assert_eq!(cursor(&app), 2);
+    app.handle_event(Event::Key(KeyCode::Tab.into())).unwrap();
+    let state = draw_ui(&mut terminal, &mut app);
+    assert_eq!(state.archive_create_list_area, Some(list));
+    let buffer = terminal.backend().buffer();
+    assert!(buffer_text(buffer).contains("repo.zip"));
+    assert!(rect_row_text(buffer, list, list.y + 2).contains("output"));
+    assert!(buffer_text(buffer).contains(" 3/4 "));
+    assert!(rect_row_text(buffer, list, list.y + 1).starts_with(" ├─▌"));
+    assert!(rect_row_text(buffer, list, list.y + 2).starts_with(" │  └─ "));
+    assert!(rect_row_text(buffer, list, list.y + 3).starts_with(" └─▌"));
+    assert_eq!(buffer[(list.x + 1, list.y + 2)].fg, theme::palette().muted);
+    app.handle_event(Event::Key(open)).unwrap();
+    assert_eq!(cursor(&app), 2);
+    assert_eq!(
+        draw_ui(&mut terminal, &mut app).archive_create_list_area,
+        Some(list)
+    );
+    fs::remove_dir_all(root).unwrap();
+}

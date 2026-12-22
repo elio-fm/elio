@@ -1,7 +1,7 @@
 use super::extraction::ArchivePassword;
 use anyhow::{Context, Result, anyhow, bail};
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -73,6 +73,7 @@ impl ArchiveEncryption {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CreateArchiveOptions {
+    pub(crate) selection: ArchiveSelection,
     pub(crate) format: CreateArchiveFormat,
     pub(crate) encryption: ArchiveEncryption,
 }
@@ -80,6 +81,7 @@ pub(crate) struct CreateArchiveOptions {
 impl Default for CreateArchiveOptions {
     fn default() -> Self {
         Self {
+            selection: ArchiveSelection::default(),
             format: CreateArchiveFormat::Zip,
             encryption: ArchiveEncryption::None,
         }
@@ -144,10 +146,11 @@ pub(crate) fn plan_create_zip_archive(
 
 pub(crate) fn plan_create_archive(
     cwd: &Path,
-    sources: Vec<PathBuf>,
+    mut sources: Vec<PathBuf>,
     output_name: &str,
     mut options: CreateArchiveOptions,
 ) -> Result<CreateArchivePlan> {
+    sources.retain(|p| options.selection.includes(p));
     if sources.is_empty() {
         bail!("Select items to archive");
     }
@@ -165,21 +168,24 @@ pub(crate) fn plan_create_archive(
         bail!("{name} already exists");
     }
 
-    let mut root_names = BTreeSet::new();
+    sources.sort_unstable_by(|a, b| archive_name(a).cmp(archive_name(b)));
+    let mut previous_name = None;
     for source in &sources {
         let root_name = archive_name(source);
-        if !root_names.insert(root_name.clone()) {
+        if previous_name == Some(root_name) {
             bail!("Archive would contain duplicate {root_name}");
         }
-        if !source.exists() && fs::symlink_metadata(source).is_err() {
-            let name = source
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("item");
-            bail!("{name} no longer exists");
-        }
-        let metadata = fs::symlink_metadata(source)
-            .with_context(|| format!("Could not inspect {}", source.display()))?;
+        previous_name = Some(root_name);
+        let metadata = match fs::symlink_metadata(source) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                bail!("{root_name} no longer exists")
+            }
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("Could not inspect {}", source.display()));
+            }
+        };
         if metadata.is_dir() && output_path.starts_with(source) {
             bail!("Output is inside selected folder");
         }
@@ -293,23 +299,77 @@ pub(super) fn archive_entry_name(path: &Path, is_dir: bool) -> Result<String> {
     Ok(out)
 }
 
-pub(super) fn archive_name(path: &Path) -> String {
+pub(super) fn archive_name(path: &Path) -> &str {
     path.file_name()
         .and_then(|name| name.to_str())
         .filter(|name| !name.is_empty())
         .unwrap_or("item")
-        .to_string()
 }
 
-pub(super) fn count_archive_items(sources: &[PathBuf]) -> Result<usize> {
+// Each rule replaces the inherited selection for an entire subtree.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ArchiveSelection {
+    cleared: bool,
+    rules: BTreeMap<PathBuf, bool>,
+}
+
+impl ArchiveSelection {
+    pub(crate) fn set_all(&mut self, selected: bool) {
+        self.rules.clear();
+        self.cleared = !selected;
+    }
+
+    fn selected(&self, path: &Path) -> bool {
+        if self.rules.is_empty() {
+            return !self.cleared;
+        }
+        path.ancestors()
+            .find_map(|p| self.rules.get(p).copied())
+            .unwrap_or(!self.cleared)
+    }
+
+    fn partial(&self, path: &Path) -> bool {
+        use std::ops::Bound::{Excluded, Unbounded};
+        // Path ordering compares components, so descendants immediately follow their parent.
+        self.rules
+            .range::<Path, _>((Excluded(path), Unbounded))
+            .next()
+            .is_some_and(|(candidate, _)| candidate.starts_with(path))
+    }
+
+    pub(crate) fn includes(&self, path: &Path) -> bool {
+        self.selected(path) || self.partial(path)
+    }
+
+    pub(crate) fn toggle(&mut self, path: &Path) {
+        let selected = !self.selected(path);
+        self.rules.retain(|p, _| !p.starts_with(path));
+        if self.selected(path) != selected {
+            self.rules.insert(path.to_owned(), selected);
+        }
+    }
+
+    pub(super) fn children(&self, path: &Path) -> Result<Vec<fs::DirEntry>> {
+        let mut children = fs::read_dir(path)
+            .with_context(|| format!("Could not read {}", path.display()))?
+            .collect::<std::io::Result<Vec<_>>>()?;
+        if self.cleared || !self.rules.is_empty() {
+            children.retain(|entry| self.includes(&entry.path()));
+        }
+        children.sort_by_key(|entry| entry.file_name());
+        Ok(children)
+    }
+}
+
+pub(super) fn count_archive_items(plan: &CreateArchivePlan) -> Result<usize> {
     let mut total = 0usize;
-    for source in sources {
-        total += count_path_items(source)?;
+    for source in &plan.sources {
+        total += count_path_items(source, &plan.options.selection)?;
     }
     Ok(total.max(1))
 }
 
-fn count_path_items(path: &Path) -> Result<usize> {
+fn count_path_items(path: &Path, selection: &ArchiveSelection) -> Result<usize> {
     let metadata = fs::symlink_metadata(path)
         .with_context(|| format!("Could not inspect {}", path.display()))?;
     if metadata.is_dir() && !metadata.file_type().is_symlink() {
@@ -317,7 +377,10 @@ fn count_path_items(path: &Path) -> Result<usize> {
         for child in
             fs::read_dir(path).with_context(|| format!("Could not read {}", path.display()))?
         {
-            total += count_path_items(&child?.path())?;
+            let child = child?.path();
+            if selection.includes(&child) {
+                total += count_path_items(&child, selection)?;
+            }
         }
         Ok(total)
     } else {

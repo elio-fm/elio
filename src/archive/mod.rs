@@ -7,7 +7,7 @@ mod tar;
 mod zip;
 
 pub(crate) use self::creation::{
-    ArchiveEncryption, CreateArchiveFormat, CreateArchiveOptions, create_archive,
+    ArchiveEncryption, ArchiveSelection, CreateArchiveFormat, CreateArchiveOptions, create_archive,
     normalize_archive_output_name, plan_create_archive,
 };
 pub(crate) use self::extraction::{

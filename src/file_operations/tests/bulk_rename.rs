@@ -123,9 +123,10 @@ fn bulk_rename_captures_the_current_browser_order() {
             .archive_create
             .as_ref()
             .expect("archive create overlay should be open")
-            .source_names
+            .picker
+            .rows
             .iter()
-            .map(String::as_str),
+            .map(|row| row.path.file_name().unwrap().to_str().unwrap()),
     );
 
     app.file_browser.directory_runtime.watch = None;

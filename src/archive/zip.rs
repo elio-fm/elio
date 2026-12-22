@@ -27,7 +27,7 @@ where
     F: FnMut(CreateArchiveProgress),
     C: Fn() -> bool,
 {
-    let total = count_archive_items(&plan.sources)?;
+    let total = count_archive_items(plan)?;
     progress(CreateArchiveProgress {
         completed: 0,
         total,
@@ -43,15 +43,7 @@ where
         }
     };
 
-    let result = write_archive(
-        file,
-        &plan.sources,
-        total,
-        plan.options.encryption.password(),
-        &mut progress,
-        cancelled,
-    )
-    .and_then(|completed| {
+    let result = write_archive(file, plan, total, &mut progress, cancelled).and_then(|completed| {
         fs::rename(&staging_path, &plan.output_path).with_context(|| {
             format!(
                 "Could not move {} to {}",
@@ -74,9 +66,8 @@ where
 
 fn write_archive<F, C>(
     file: File,
-    sources: &[PathBuf],
+    plan: &CreateArchivePlan,
     total: usize,
-    password: Option<&ArchivePassword>,
     progress: &mut F,
     cancelled: C,
 ) -> Result<usize>
@@ -86,19 +77,20 @@ where
 {
     let mut writer = ZipWriter::new(file);
     let mut completed = 0usize;
-    let settings = CreateSettings { total, password };
-    let mut sorted_sources = sources.to_vec();
-    sorted_sources.sort_by_key(|source| archive_name(source));
-
-    for source in sorted_sources {
-        let root_name = archive_name(&source);
+    let settings = CreateSettings {
+        selection: &plan.options.selection,
+        total,
+        password: plan.options.encryption.password(),
+    };
+    for source in &plan.sources {
+        let root_name = archive_name(source);
         add_path(
             &mut writer,
             EntryPaths {
-                source: &source,
-                archive_path: Path::new(&root_name),
-                root_source: &source,
-                root_archive_path: Path::new(&root_name),
+                source,
+                archive_path: Path::new(root_name),
+                root_source: source,
+                root_archive_path: Path::new(root_name),
             },
             &mut completed,
             settings,
@@ -113,6 +105,7 @@ where
 
 #[derive(Clone, Copy)]
 struct CreateSettings<'a> {
+    selection: &'a super::ArchiveSelection,
     total: usize,
     password: Option<&'a ArchivePassword>,
 }
@@ -154,11 +147,7 @@ where
             completed: *completed,
             total: settings.total,
         });
-        let mut children = fs::read_dir(paths.source)
-            .with_context(|| format!("Could not read {}", paths.source.display()))?
-            .collect::<io::Result<Vec<_>>>()?;
-        children.sort_by_key(|entry| entry.file_name());
-        for child in children {
+        for child in settings.selection.children(paths.source)? {
             let child_path = child.path();
             let child_name = child.file_name();
             let child_archive_path = paths.archive_path.join(child_name);
