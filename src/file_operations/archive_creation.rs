@@ -497,7 +497,7 @@ impl ArchiveCreateOverlay {
             Action::PageDown => {
                 picker.cursor = (picker.cursor + visible).min(picker.rows.len() - 1)
             }
-            Action::NavRight => {
+            Action::NavRight | Action::OpenOrEnter => {
                 if let Err(error) = picker.expand(picker.cursor) {
                     self.error = Some(error.to_string());
                 }
