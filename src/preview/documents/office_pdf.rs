@@ -65,10 +65,7 @@ fn run_soffice(source: &Path, profile: &Path, out_dir: &Path) -> Result<(), Stri
     let mut child = Command::new("soffice")
         .arg("--headless")
         .arg("--norestore")
-        .arg(format!(
-            "-env:UserInstallation=file://{}",
-            encode_file_url_path(profile)
-        ))
+        .arg(format!("-env:UserInstallation={}", file_url(profile)))
         .args(["--convert-to", "pdf", "--outdir"])
         .arg(out_dir)
         .arg(source)
@@ -100,10 +97,34 @@ fn cache_file_name(path: &Path, size: u64, modified: Option<SystemTime>) -> Stri
     format!("doc-{:016x}.pdf", hasher.finish())
 }
 
-fn encode_file_url_path(path: &Path) -> String {
+/// `path` as the `file://` URL that `-env:UserInstallation` expects.
+fn file_url(path: &Path) -> String {
+    file_url_for(&path.to_string_lossy(), cfg!(windows))
+}
+
+/// Builds the URL from the path as text, so the Windows rules can be tested
+/// on every platform: `C:\dir` becomes `file:///C:/dir` and
+/// `\\server\share` becomes `file://server/share`, also from their `\\?\` forms.
+fn file_url_for(path: &str, windows: bool) -> String {
+    if !windows {
+        return format!("file://{}", encode_url_path(path));
+    }
+    let mut path = path.replace('\\', "/");
+    if let Some(unc) = path.strip_prefix("//?/UNC/") {
+        path = format!("//{unc}");
+    } else if let Some(local) = path.strip_prefix("//?/") {
+        path = local.to_string();
+    }
+    match path.strip_prefix("//") {
+        Some(unc) => format!("file://{}", encode_url_path(unc)),
+        None => format!("file:///{}", encode_url_path(&path)),
+    }
+}
+
+fn encode_url_path(path: &str) -> String {
     let mut encoded = String::new();
-    for byte in path.to_string_lossy().bytes() {
-        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-_.~:".contains(&byte) {
             encoded.push(byte as char);
         } else {
             encoded.push_str(&format!("%{byte:02X}"));
@@ -143,8 +164,31 @@ mod tests {
     #[test]
     fn profile_url_escapes_unsafe_characters() {
         assert_eq!(
-            encode_file_url_path(Path::new("/tmp/my dir/é")),
-            "/tmp/my%20dir/%C3%A9"
+            file_url_for("/tmp/my dir/é", false),
+            "file:///tmp/my%20dir/%C3%A9"
+        );
+    }
+
+    #[test]
+    fn profile_url_is_a_valid_windows_file_url() {
+        assert_eq!(
+            file_url_for(
+                r"C:\Users\Jane Doe\AppData\Local\Temp\elio-office-preview\profile",
+                true
+            ),
+            "file:///C:/Users/Jane%20Doe/AppData/Local/Temp/elio-office-preview/profile"
+        );
+        assert_eq!(
+            file_url_for(r"\\?\C:\Temp\elio-office-preview\profile", true),
+            "file:///C:/Temp/elio-office-preview/profile"
+        );
+        assert_eq!(
+            file_url_for(r"\\server\share\temp\profile", true),
+            "file://server/share/temp/profile"
+        );
+        assert_eq!(
+            file_url_for(r"\\?\UNC\server\share\temp\profile", true),
+            "file://server/share/temp/profile"
         );
     }
 }
