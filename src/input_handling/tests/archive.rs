@@ -860,6 +860,30 @@ fn builtin_extract_open_plan_reports_why_it_did_not_start() {
 }
 
 #[test]
+fn archive_picker_open_or_enter_expands_the_focused_folder() {
+    let root = temp_path("archive-picker-open");
+    let folder = root.join("project/subfolder");
+    let file = folder.join("file.txt");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&file, "sample").unwrap();
+    let mut app = App::new_at(root.clone()).unwrap();
+    wait_for_directory_load(&mut app);
+    for code in [KeyCode::Char('C'), KeyCode::Tab, KeyCode::Down] {
+        app.handle_event(Event::Key(code.into())).unwrap();
+    }
+
+    let overlay = app.file_operations.archive_create_overlay_mut().unwrap();
+    let cursor = overlay.picker.cursor;
+    assert_eq!(overlay.picker.rows[cursor].path, folder);
+    assert!(!overlay.picker.rows[cursor].expanded);
+
+    overlay.pick_key(crate::config::Action::OpenOrEnter, 8);
+    assert!(overlay.picker.rows[cursor].expanded);
+    assert_eq!(overlay.picker.rows[cursor + 1].path, file);
+    cleanup_app_temp_root(app, root);
+}
+
+#[test]
 fn archive_picker_excludes_build_tree_and_keeps_project_root() {
     let root = temp_path("archive-picker");
     let repo = root.join("repo");
