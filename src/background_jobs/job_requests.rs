@@ -20,6 +20,7 @@ pub(crate) enum SystemClipboardTextTarget {
     BulkRename,
     Search,
     LocalFilter,
+    PatternSelect,
 }
 
 #[cfg(any(

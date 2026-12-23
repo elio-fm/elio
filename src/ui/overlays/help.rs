@@ -579,6 +579,7 @@ fn clipboard_entries(keys: &HelpKeys<'_>) -> Vec<HelpEntry> {
     entries([
         keys.action(&kb.toggle_selection, "toggle selection"),
         keys.action(&kb.select_all, "select all"),
+        keys.action(&kb.select_pattern, "select by pattern"),
         keys.action(&kb.clear_selection, "clear selection"),
         keys.action(&kb.yank, "yank (copy)"),
         keys.action(&kb.cut, "cut"),

@@ -262,6 +262,7 @@
 # filter_directory     = "/"
 # toggle_selection     = "space"
 # select_all           = "ctrl+a"
+# select_pattern       = []        # Select the shown items whose names match a pattern, such as "config*.txt".
 # clear_selection      = "esc"
 # cycle_places_next    = "tab"
 # cycle_places_previous = "backtab"

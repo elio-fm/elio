@@ -57,72 +57,14 @@ impl App {
                 self.file_browser.local_filter.finish_editing();
                 self.status.clear();
             }
-            KeyCode::Left if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.file_browser.local_filter.cursor = previous_word_start(
-                    &self.file_browser.local_filter.query,
-                    self.file_browser.local_filter.cursor,
-                );
+            _ => {
+                let filter = &mut self.file_browser.local_filter;
+                if edit_prompt_text(&mut filter.query, &mut filter.cursor, key) {
+                    self.apply_local_filter_preserving_selection();
+                }
             }
-            KeyCode::Right if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.file_browser.local_filter.cursor = next_word_start(
-                    &self.file_browser.local_filter.query,
-                    self.file_browser.local_filter.cursor,
-                );
-            }
-            KeyCode::Left if key.modifiers.is_empty() => self.move_local_filter_cursor(-1),
-            KeyCode::Right if key.modifiers.is_empty() => self.move_local_filter_cursor(1),
-            KeyCode::Home if key.modifiers.is_empty() => self.file_browser.local_filter.cursor = 0,
-            KeyCode::End if key.modifiers.is_empty() => {
-                self.file_browser.local_filter.cursor =
-                    self.file_browser.local_filter.query.chars().count();
-            }
-            _ if local_filter_key_deletes_previous_word(key) => {
-                remove_word_before_cursor(
-                    &mut self.file_browser.local_filter.query,
-                    &mut self.file_browser.local_filter.cursor,
-                );
-                self.apply_local_filter_preserving_selection();
-            }
-            KeyCode::Backspace => {
-                remove_char_before_cursor(
-                    &mut self.file_browser.local_filter.query,
-                    &mut self.file_browser.local_filter.cursor,
-                );
-                self.apply_local_filter_preserving_selection();
-            }
-            _ if local_filter_key_deletes_next_word(key) => {
-                remove_word_at_cursor(
-                    &mut self.file_browser.local_filter.query,
-                    self.file_browser.local_filter.cursor,
-                );
-                self.apply_local_filter_preserving_selection();
-            }
-            KeyCode::Delete => {
-                remove_char_at_cursor(
-                    &mut self.file_browser.local_filter.query,
-                    self.file_browser.local_filter.cursor,
-                );
-                self.apply_local_filter_preserving_selection();
-            }
-            KeyCode::Char(ch)
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
-                insert_char_at_cursor(
-                    &mut self.file_browser.local_filter.query,
-                    &mut self.file_browser.local_filter.cursor,
-                    ch,
-                );
-                self.apply_local_filter_preserving_selection();
-            }
-            _ => {}
         }
         Ok(())
-    }
-
-    fn move_local_filter_cursor(&mut self, delta: isize) {
-        self.file_browser.local_filter.move_cursor(delta);
     }
 
     pub(crate) fn apply_local_filter_preserving_selection(&mut self) {
@@ -136,6 +78,51 @@ impl App {
     pub(crate) fn apply_local_filter(&mut self) {
         self.file_browser.apply_local_filter();
     }
+}
+
+/// Applies an editing key to a one-line prompt. Returns whether the text may
+/// have changed; plain cursor movement returns `false`.
+pub(super) fn edit_prompt_text(text: &mut String, cursor: &mut usize, key: KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Left if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            *cursor = previous_word_start(text, *cursor);
+        }
+        KeyCode::Right if key.modifiers.contains(KeyModifiers::CONTROL) => {
+            *cursor = next_word_start(text, *cursor);
+        }
+        KeyCode::Left if key.modifiers.is_empty() => *cursor = cursor.saturating_sub(1),
+        KeyCode::Right if key.modifiers.is_empty() => {
+            *cursor = (*cursor + 1).min(text.chars().count());
+        }
+        KeyCode::Home if key.modifiers.is_empty() => *cursor = 0,
+        KeyCode::End if key.modifiers.is_empty() => *cursor = text.chars().count(),
+        _ if local_filter_key_deletes_previous_word(key) => {
+            remove_word_before_cursor(text, cursor);
+            return true;
+        }
+        KeyCode::Backspace => {
+            remove_char_before_cursor(text, cursor);
+            return true;
+        }
+        _ if local_filter_key_deletes_next_word(key) => {
+            remove_word_at_cursor(text, *cursor);
+            return true;
+        }
+        KeyCode::Delete => {
+            remove_char_at_cursor(text, *cursor);
+            return true;
+        }
+        KeyCode::Char(ch)
+            if !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
+            insert_char_at_cursor(text, cursor, ch);
+            return true;
+        }
+        _ => {}
+    }
+    false
 }
 
 fn local_filter_key_deletes_previous_word(key: KeyEvent) -> bool {

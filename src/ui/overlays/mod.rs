@@ -10,6 +10,7 @@ mod goto;
 mod help;
 mod item_details;
 mod open_with;
+mod pattern_select;
 mod rename;
 mod restore;
 mod save_as;
@@ -23,9 +24,9 @@ pub(super) use self::{
     editor_rename_confirm::render_editor_rename_confirm_overlay,
     fuzzy_finder::render_fuzzy_finder_overlay, goto::render_goto_overlay,
     help::render_help_overlay, item_details::render_item_details_overlay,
-    open_with::render_open_with_overlay, rename::render_rename_overlay,
-    restore::render_restore_overlay, save_as::render_save_as_overlay,
-    trash_delete::render_trash_delete_overlay,
+    open_with::render_open_with_overlay, pattern_select::render_pattern_select_overlay,
+    rename::render_rename_overlay, restore::render_restore_overlay,
+    save_as::render_save_as_overlay, trash_delete::render_trash_delete_overlay,
 };
 
 #[cfg(test)]

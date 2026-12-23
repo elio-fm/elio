@@ -5,6 +5,7 @@ mod filtering;
 mod folder_sizes;
 mod git_status;
 mod item_dragging;
+mod pattern_matching;
 mod selection;
 mod selection_navigation;
 mod tabs;
@@ -18,6 +19,7 @@ pub(crate) use self::directory_loading::{
 };
 pub(crate) use self::file_browser_state::FileBrowserState;
 pub(crate) use self::filtering::LocalFilter;
+pub(crate) use self::pattern_matching::NamePattern;
 pub(crate) use self::selection::{SelectedPaths, SelectionChange};
 pub use self::selection_navigation::ViewMode;
 pub(crate) use self::tabs::{BrowserTabs, MAX_TABS};
