@@ -83,7 +83,7 @@ fn creates_zip_with_top_level_names() {
         "archive.zip",
     )
     .unwrap();
-    create_zip_archive(&plan, |_| {}, || false).unwrap();
+    create_archive(&plan, |_| {}, || false).unwrap();
 
     let file = File::open(root.join("archive.zip")).unwrap();
     let mut archive = zip::ZipArchive::new(file).unwrap();
@@ -325,7 +325,7 @@ fn creates_zip_with_portable_internal_absolute_symlink() {
     symlink(folder.join("target.txt"), folder.join("nested/link.txt")).unwrap();
 
     let plan = plan_create_zip_archive(&root, vec![folder], "archive.zip").unwrap();
-    create_zip_archive(&plan, |_| {}, || false).unwrap();
+    create_archive(&plan, |_| {}, || false).unwrap();
 
     let file = File::open(root.join("archive.zip")).unwrap();
     let mut archive = zip::ZipArchive::new(file).unwrap();
@@ -628,4 +628,122 @@ fn archive_selection_keeps_descendants_of_similarly_named_roots_separate() {
     options.selection.toggle(&main);
     assert!(!options.selection.includes(&repo));
     fs::remove_dir_all(root).unwrap();
+}
+
+/// Compresses poorly, so that archive sizes stay close to the content size.
+fn noise(len: usize) -> Vec<u8> {
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        })
+        .collect()
+}
+
+const ALL_FORMATS: [&str; 6] = [
+    "a.zip",
+    "a.7z",
+    "a.tar",
+    "a.tar.gz",
+    "a.tar.xz",
+    "a.tar.bz2",
+];
+
+#[test]
+fn single_file_archives_report_byte_percentages_both_ways() {
+    for name in ALL_FORMATS {
+        let root = temp_path("percent");
+        fs::create_dir_all(&root).unwrap();
+        let content = noise(2 * 1024 * 1024);
+        fs::write(root.join("big.bin"), &content).unwrap();
+
+        let mut percents = Vec::new();
+        let plan = plan_create_archive(
+            &root,
+            vec![root.join("big.bin")],
+            name,
+            CreateArchiveOptions::default(),
+        )
+        .unwrap();
+        create_archive(&plan, |update| percents.extend(update.percent), || false).unwrap();
+        assert!(percents.is_sorted(), "{name}: {percents:?}");
+        assert!(
+            percents.iter().any(|percent| (1..100).contains(percent)),
+            "{name}: {percents:?}"
+        );
+        assert_eq!(percents.last(), Some(&100), "{name}");
+
+        fs::remove_file(root.join("big.bin")).unwrap();
+        let mut percents = Vec::new();
+        let plan = crate::archive::plan_extract(&root.join(name)).unwrap();
+        crate::archive::extract_archive_with_password(
+            &plan,
+            None,
+            |update| percents.extend(update.percent),
+            || false,
+        )
+        .unwrap();
+        assert!(percents.is_sorted(), "{name}: {percents:?}");
+        assert!(
+            percents.iter().any(|percent| (1..100).contains(percent)),
+            "{name}: {percents:?}"
+        );
+        assert!(fs::read(root.join("big.bin")).unwrap() == content, "{name}");
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn cancelling_inside_a_file_leaves_nothing_behind() {
+    use std::cell::Cell;
+
+    let names = |root: &Path| {
+        let mut names = fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    for name in ALL_FORMATS {
+        let root = temp_path("cancel-inside");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("big.bin"), noise(2 * 1024 * 1024)).unwrap();
+        let plan = plan_create_archive(
+            &root,
+            vec![root.join("big.bin")],
+            name,
+            CreateArchiveOptions::default(),
+        )
+        .unwrap();
+
+        let percent = Cell::new(0);
+        let error = create_archive(
+            &plan,
+            |update| percent.set(update.percent.unwrap_or(0)),
+            || percent.get() >= 20,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Archive creation cancelled", "{name}");
+        assert!(percent.get() < 100, "{name}");
+        assert_eq!(names(&root), ["big.bin"], "{name}");
+
+        create_archive(&plan, |_| {}, || false).unwrap();
+        fs::remove_file(root.join("big.bin")).unwrap();
+        let plan = crate::archive::plan_extract(&root.join(name)).unwrap();
+        percent.set(0);
+        let error = crate::archive::extract_archive_with_password(
+            &plan,
+            None,
+            |update| percent.set(update.percent.unwrap_or(0)),
+            || percent.get() >= 20,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Extraction cancelled", "{name}");
+        assert_eq!(names(&root), [name], "{name}");
+        fs::remove_dir_all(root).unwrap();
+    }
 }

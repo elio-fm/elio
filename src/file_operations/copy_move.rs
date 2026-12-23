@@ -17,6 +17,7 @@ pub(crate) struct Clipboard {
 pub(crate) struct PasteProgress {
     pub(crate) completed: usize,
     pub(crate) total: usize,
+    pub(crate) percent: Option<u8>,
     pub(crate) op: ClipOp,
     pub(crate) origin: PasteOrigin,
 }
@@ -158,9 +159,10 @@ impl FileOperationsState {
         token == self.paste_token
     }
 
-    pub(crate) fn update_paste_progress(&mut self, completed: usize) {
+    pub(crate) fn update_paste_progress(&mut self, completed: usize, percent: Option<u8>) {
         if let Some(progress) = &mut self.paste_progress {
             progress.completed = completed;
+            progress.percent = percent;
         }
     }
 
@@ -366,6 +368,7 @@ impl FileOperationsState {
         self.paste_progress = Some(PasteProgress {
             completed: 0,
             total: request.paths.len(),
+            percent: None,
             op: request.op,
             origin: request.origin,
         });
@@ -412,6 +415,11 @@ impl FileOperationsState {
         self.paste_progress
             .as_ref()
             .map(|p| (p.completed, p.total, p.op))
+    }
+
+    /// Share of the bytes already copied, when it is known.
+    pub fn paste_percent(&self) -> Option<u8> {
+        self.paste_progress.as_ref()?.percent
     }
 
     pub fn queued_paste_count(&self) -> usize {

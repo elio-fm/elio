@@ -98,10 +98,11 @@ pub(super) fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App, pa
                 ClipOp::Yank => palette.yank_bar,
                 ClipOp::Cut => palette.cut_bar,
             };
+            let percent = percent_suffix(app.file_operations.paste_percent());
             let label = if queued_pastes == 0 {
-                format!(" {verb} {completed}/{total} ")
+                format!(" {verb} {completed}/{total}{percent} ")
             } else {
-                format!(" {verb} {completed}/{total} (+{queued_pastes} queued) ")
+                format!(" {verb} {completed}/{total}{percent} (+{queued_pastes} queued) ")
             };
             chips_width += label.len() as u16 + 2;
             spans.push(Span::styled(
@@ -116,7 +117,8 @@ pub(super) fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App, pa
             let label = if total == 0 {
                 " Creating archive… ".to_string()
             } else {
-                format!(" Creating archive {completed}/{total} ")
+                let percent = percent_suffix(app.file_operations.archive_create_percent());
+                format!(" Creating archive {completed}/{total}{percent} ")
             };
             chips_width += label.len() as u16 + 2;
             spans.push(Span::styled(
@@ -128,8 +130,9 @@ pub(super) fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App, pa
             ));
             spans.push(Span::raw("  "));
         } else if let Some((completed, total)) = archive_prog {
+            let percent = percent_suffix(app.file_operations.archive_extract_percent());
             let label = match total {
-                Some(total) => format!(" Extracting {completed}/{total} "),
+                Some(total) => format!(" Extracting {completed}/{total}{percent} "),
                 None => " Extracting… ".to_string(),
             };
             chips_width += label.len() as u16 + 2;
@@ -255,6 +258,11 @@ pub(super) fn render_status_bar(frame: &mut Frame<'_>, area: Rect, app: &App, pa
             .style(Style::default().bg(palette.chrome).fg(palette.muted)),
         sections[1],
     );
+}
+
+/// The byte-level part of a progress chip.
+fn percent_suffix(percent: Option<u8>) -> String {
+    percent.map_or_else(String::new, |percent| format!(" - {percent}%"))
 }
 
 /// One field of the footer summary.

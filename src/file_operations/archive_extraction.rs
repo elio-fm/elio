@@ -6,6 +6,7 @@ use std::{fmt, path::PathBuf};
 pub(crate) struct ArchiveExtractProgress {
     pub(crate) completed: usize,
     pub(crate) total: Option<usize>,
+    pub(crate) percent: Option<u8>,
 }
 
 #[derive(Clone, Debug)]
@@ -210,6 +211,7 @@ impl FileOperationsState {
         self.archive_extract_progress = Some(ArchiveExtractProgress {
             completed: request.batch.finished_archives(),
             total: Some(request.batch.total_archives),
+            percent: None,
         });
         if self.archive_extract_source_cwd.is_none() {
             self.archive_extract_source_cwd = Some(source_cwd);
@@ -232,10 +234,12 @@ impl FileOperationsState {
         &mut self,
         completed: usize,
         total: Option<usize>,
+        percent: Option<u8>,
     ) {
         if let Some(progress) = &mut self.archive_extract_progress {
             progress.completed = completed;
             progress.total = total;
+            progress.percent = percent;
         }
     }
 
@@ -354,6 +358,10 @@ impl FileOperationsState {
         self.archive_extract_progress
             .as_ref()
             .map(|progress| (progress.completed, progress.total))
+    }
+
+    pub fn archive_extract_percent(&self) -> Option<u8> {
+        self.archive_extract_progress.as_ref()?.percent
     }
 
     pub fn archive_password_is_open(&self) -> bool {

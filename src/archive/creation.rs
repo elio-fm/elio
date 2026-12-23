@@ -1,4 +1,5 @@
 use super::extraction::ArchivePassword;
+use crate::byte_progress::{ByteMeter, ProgressUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use std::{
     collections::BTreeMap,
@@ -6,8 +7,6 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-#[cfg(test)]
-use super::zip::create as create_zip_archive;
 #[cfg(test)]
 use sevenz_rust2::Password as SevenZipPassword;
 #[cfg(test)]
@@ -99,7 +98,17 @@ pub(crate) struct CreateArchivePlan {
 pub(crate) struct CreateArchiveProgress {
     pub(crate) completed: usize,
     pub(crate) total: usize,
+    /// Filled in by the byte meter.
+    pub(crate) percent: Option<u8>,
 }
+
+impl ProgressUpdate for CreateArchiveProgress {
+    fn with_percent(self, percent: Option<u8>) -> Self {
+        Self { percent, ..self }
+    }
+}
+
+pub(super) type CreateMeter<'a> = ByteMeter<'a, CreateArchiveProgress>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CreateArchiveSummary {
@@ -200,28 +209,63 @@ pub(crate) fn plan_create_archive(
 
 pub(crate) fn create_archive<F, C>(
     plan: &CreateArchivePlan,
-    progress: F,
-    cancelled: C,
+    mut progress: F,
+    mut cancelled: C,
 ) -> Result<CreateArchiveSummary>
 where
     F: FnMut(CreateArchiveProgress),
     C: Fn() -> bool,
 {
+    let initial = CreateArchiveProgress {
+        completed: 0,
+        total: 0,
+        percent: None,
+    };
+    let meter = CreateMeter::new(initial, &mut progress, &mut cancelled);
+    let result = create_with_meter(plan, &meter);
+    if result.is_err() && meter.stopped() {
+        bail!("Archive creation cancelled");
+    }
+    result
+}
+
+fn create_with_meter(
+    plan: &CreateArchivePlan,
+    meter: &CreateMeter<'_>,
+) -> Result<CreateArchiveSummary> {
+    let progress = |update| meter.report(update);
+    let cancelled = || meter.is_cancelled();
     match plan.options.format {
-        CreateArchiveFormat::Zip => super::zip::create(plan, progress, cancelled),
-        CreateArchiveFormat::SevenZip => super::seven_zip::create(plan, progress, cancelled),
-        CreateArchiveFormat::Tar => {
-            super::tar::create(plan, super::tar::Compression::None, progress, cancelled)
-        }
-        CreateArchiveFormat::TarGzip => {
-            super::tar::create(plan, super::tar::Compression::Gzip, progress, cancelled)
-        }
-        CreateArchiveFormat::TarXz => {
-            super::tar::create(plan, super::tar::Compression::Xz, progress, cancelled)
-        }
-        CreateArchiveFormat::TarBzip2 => {
-            super::tar::create(plan, super::tar::Compression::Bzip2, progress, cancelled)
-        }
+        CreateArchiveFormat::Zip => super::zip::create(plan, meter, progress, cancelled),
+        CreateArchiveFormat::SevenZip => super::seven_zip::create(plan, meter, progress, cancelled),
+        CreateArchiveFormat::Tar => super::tar::create(
+            plan,
+            super::tar::Compression::None,
+            meter,
+            progress,
+            cancelled,
+        ),
+        CreateArchiveFormat::TarGzip => super::tar::create(
+            plan,
+            super::tar::Compression::Gzip,
+            meter,
+            progress,
+            cancelled,
+        ),
+        CreateArchiveFormat::TarXz => super::tar::create(
+            plan,
+            super::tar::Compression::Xz,
+            meter,
+            progress,
+            cancelled,
+        ),
+        CreateArchiveFormat::TarBzip2 => super::tar::create(
+            plan,
+            super::tar::Compression::Bzip2,
+            meter,
+            progress,
+            cancelled,
+        ),
     }
 }
 
@@ -361,17 +405,37 @@ impl ArchiveSelection {
     }
 }
 
-pub(super) fn count_archive_items(plan: &CreateArchivePlan) -> Result<usize> {
-    let mut total = 0usize;
-    for source in &plan.sources {
-        total += count_path_items(source, &plan.options.selection)?;
+/// Bytes read from an entry while archiving it: only files have content.
+pub(super) fn content_bytes(metadata: &fs::Metadata) -> u64 {
+    if metadata.is_file() {
+        metadata.len()
+    } else {
+        0
     }
-    Ok(total.max(1))
 }
 
-fn count_path_items(path: &Path, selection: &ArchiveSelection) -> Result<usize> {
+/// Counts the entries to archive and sums `entry_bytes` over them.
+pub(super) fn count_archive_items(
+    plan: &CreateArchivePlan,
+    entry_bytes: fn(&fs::Metadata) -> u64,
+) -> Result<(usize, u64)> {
+    let mut total = 0usize;
+    let mut bytes = 0u64;
+    for source in &plan.sources {
+        total += count_path_items(source, &plan.options.selection, entry_bytes, &mut bytes)?;
+    }
+    Ok((total.max(1), bytes))
+}
+
+fn count_path_items(
+    path: &Path,
+    selection: &ArchiveSelection,
+    entry_bytes: fn(&fs::Metadata) -> u64,
+    bytes: &mut u64,
+) -> Result<usize> {
     let metadata = fs::symlink_metadata(path)
         .with_context(|| format!("Could not inspect {}", path.display()))?;
+    *bytes = bytes.saturating_add(entry_bytes(&metadata));
     if metadata.is_dir() && !metadata.file_type().is_symlink() {
         let mut total = 1usize;
         for child in
@@ -379,7 +443,7 @@ fn count_path_items(path: &Path, selection: &ArchiveSelection) -> Result<usize> 
         {
             let child = child?.path();
             if selection.includes(&child) {
-                total += count_path_items(&child, selection)?;
+                total += count_path_items(&child, selection, entry_bytes, bytes)?;
             }
         }
         Ok(total)

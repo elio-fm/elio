@@ -122,6 +122,7 @@ fn run_create(
 ) {
     let mut completed = 0usize;
     let mut total = 0usize;
+    let mut percent = None;
     let mut last_progress_at: Option<Instant> = None;
     let stopped_early = AtomicBool::new(false);
 
@@ -138,11 +139,13 @@ fn run_create(
             |progress| {
                 completed = progress.completed;
                 total = progress.total;
+                percent = progress.percent;
                 let _ = send_create_progress(
                     result_tx,
                     request.token,
                     completed,
                     total,
+                    percent,
                     &mut last_progress_at,
                 );
             },
@@ -188,6 +191,7 @@ fn run_create(
         token: request.token,
         completed,
         total,
+        percent,
         done: true,
         output_path,
         status,
@@ -199,6 +203,7 @@ fn send_create_progress(
     token: u64,
     completed: usize,
     total: usize,
+    percent: Option<u8>,
     last_progress_at: &mut Option<Instant>,
 ) -> bool {
     let now = Instant::now();
@@ -211,6 +216,7 @@ fn send_create_progress(
             token,
             completed,
             total,
+            percent,
             done: false,
             output_path: None,
             status: None,

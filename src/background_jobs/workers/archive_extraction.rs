@@ -1,5 +1,6 @@
 use super::*;
 use crate::archive::ExtractError;
+use crate::file_operations::ArchiveExtractBatchState;
 use std::{
     sync::{
         Arc, Condvar, Mutex,
@@ -142,12 +143,15 @@ fn run_extract(
                 crate::archive::extract_archive_with_password(
                     &plan,
                     password.as_ref(),
-                    |_progress| {
+                    |progress| {
                         let _ = send_extract_progress(
                             result_tx,
                             request.token,
                             request.batch.finished_archives(),
                             Some(request.batch.total_archives),
+                            progress
+                                .percent
+                                .map(|percent| batch_percent(&request.batch, percent)),
                             &mut last_progress_at,
                         );
                     },
@@ -202,6 +206,7 @@ fn run_extract(
                         token: request.token,
                         completed: request.batch.finished_archives(),
                         total: Some(request.batch.total_archives),
+                        percent: None,
                         done: true,
                         dest_path: None,
                         status: None,
@@ -219,6 +224,7 @@ fn run_extract(
                         token: request.token,
                         completed: request.batch.finished_archives(),
                         total: Some(request.batch.total_archives),
+                        percent: None,
                         done: true,
                         dest_path: None,
                         status: None,
@@ -246,6 +252,7 @@ fn run_extract(
             request.token,
             request.batch.finished_archives(),
             Some(request.batch.total_archives),
+            None,
             &mut last_progress_at,
         );
     }
@@ -272,6 +279,7 @@ fn run_extract(
             token: request.token,
             completed: request.batch.finished_archives(),
             total: Some(request.batch.total_archives),
+            percent: None,
             done: true,
             dest_path,
             status,
@@ -281,11 +289,19 @@ fn run_extract(
     );
 }
 
+/// Progress of the whole batch, with `percent` of the current archive done.
+/// Each archive has the same weight, as in the `1/3` count next to it.
+fn batch_percent(batch: &ArchiveExtractBatchState, percent: u8) -> u8 {
+    let done = batch.finished_archives() * 100 + usize::from(percent);
+    (done / batch.total_archives.max(1)).min(100) as u8
+}
+
 fn send_extract_progress(
     result_tx: &mpsc::Sender<JobResult>,
     token: u64,
     completed: usize,
     total: Option<usize>,
+    percent: Option<u8>,
     last_progress_at: &mut Option<Instant>,
 ) -> bool {
     let now = Instant::now();
@@ -298,6 +314,7 @@ fn send_extract_progress(
             token,
             completed,
             total,
+            percent,
             done: false,
             dest_path: None,
             status: None,

@@ -1,16 +1,18 @@
 use super::{
     creation::{
-        CreateArchivePlan, CreateArchiveProgress, CreateArchiveSummary, archive_entry_name,
-        archive_name, archived_symlink_target, count_archive_items, unique_staging_path,
+        CreateArchivePlan, CreateArchiveProgress, CreateArchiveSummary, CreateMeter,
+        archive_entry_name, archive_name, archived_symlink_target, content_bytes,
+        count_archive_items, unique_staging_path,
     },
     extraction::{
-        ArchivePassword, ExtractError, ExtractPlan, ExtractProgress, ExtractResult, ExtractSummary,
+        ArchivePassword, ExtractError, ExtractMeter, ExtractPlan, ExtractProgress, ExtractResult,
+        ExtractSummary,
     },
     path_safety::{
         DeferredSymlink, checked_output_name, extract_deferred_symlinks, safe_relative_link_target,
     },
 };
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use sevenz_rust2::{
     ArchiveEntry, ArchiveReader, ArchiveWriter, EntryDecision, Error, Password,
     encoder_options::{AesEncoderOptions, Lzma2Options},
@@ -26,6 +28,7 @@ const FILE_ATTR: u32 = 0x20;
 
 pub(super) fn create<F, C>(
     plan: &CreateArchivePlan,
+    meter: &CreateMeter<'_>,
     mut progress: F,
     cancelled: C,
 ) -> Result<CreateArchiveSummary>
@@ -33,10 +36,12 @@ where
     F: FnMut(CreateArchiveProgress),
     C: Fn() -> bool,
 {
-    let total = count_archive_items(plan)?;
+    let (total, bytes) = count_archive_items(plan, content_bytes)?;
+    meter.set_total(bytes);
     progress(CreateArchiveProgress {
         completed: 0,
         total,
+        percent: None,
     });
 
     let staging_path = unique_staging_path(&plan.output_path)?;
@@ -50,8 +55,8 @@ where
         ]);
     }
 
-    let result =
-        write_archive(&mut writer, plan, total, &mut progress, cancelled).and_then(|completed| {
+    let result = write_archive(&mut writer, plan, total, meter, &mut progress, cancelled).and_then(
+        |completed| {
             writer.finish().context("Could not finish 7z archive")?;
             fs::rename(&staging_path, &plan.output_path).with_context(|| {
                 format!(
@@ -64,7 +69,8 @@ where
                 output_path: plan.output_path.clone(),
                 completed,
             })
-        });
+        },
+    );
 
     if result.is_err() {
         let _ = fs::remove_file(&staging_path);
@@ -77,6 +83,7 @@ fn write_archive<F, C>(
     writer: &mut ArchiveWriter<File>,
     plan: &CreateArchivePlan,
     total: usize,
+    meter: &CreateMeter<'_>,
     progress: &mut F,
     cancelled: C,
 ) -> Result<usize>
@@ -88,6 +95,7 @@ where
         selection: &plan.options.selection,
         completed: 0,
         total,
+        meter,
         progress,
         cancelled,
         root_source: PathBuf::new(),
@@ -103,10 +111,11 @@ where
     Ok(state.completed)
 }
 
-struct CreateState<'a, F, C> {
+struct CreateState<'a, 'm, F, C> {
     selection: &'a super::ArchiveSelection,
     completed: usize,
     total: usize,
+    meter: &'a CreateMeter<'m>,
     progress: &'a mut F,
     cancelled: C,
     root_source: PathBuf,
@@ -117,14 +126,14 @@ fn add_path<F, C>(
     writer: &mut ArchiveWriter<File>,
     source: &Path,
     archive_path: &Path,
-    state: &mut CreateState<'_, F, C>,
+    state: &mut CreateState<'_, '_, F, C>,
 ) -> Result<()>
 where
     F: FnMut(CreateArchiveProgress),
     C: Fn() -> bool,
 {
     if (state.cancelled)() {
-        return Ok(());
+        bail!("Archive creation cancelled");
     }
     let metadata = fs::symlink_metadata(source)
         .with_context(|| format!("Could not inspect {}", source.display()))?;
@@ -153,7 +162,7 @@ where
         let input =
             File::open(source).with_context(|| format!("Could not open {}", source.display()))?;
         writer
-            .push_archive_entry(entry, Some(input))
+            .push_archive_entry(entry, Some(state.meter.wrap(input)))
             .context("Could not write 7z entry")?;
         complete_entry(state);
     }
@@ -164,7 +173,7 @@ fn add_symlink<F, C>(
     writer: &mut ArchiveWriter<File>,
     source: &Path,
     archive_path: &Path,
-    state: &mut CreateState<'_, F, C>,
+    state: &mut CreateState<'_, '_, F, C>,
 ) -> Result<()>
 where
     F: FnMut(CreateArchiveProgress),
@@ -194,7 +203,7 @@ where
     Ok(())
 }
 
-fn complete_entry<F, C>(state: &mut CreateState<'_, F, C>)
+fn complete_entry<F, C>(state: &mut CreateState<'_, '_, F, C>)
 where
     F: FnMut(CreateArchiveProgress),
 {
@@ -202,6 +211,7 @@ where
     (state.progress)(CreateArchiveProgress {
         completed: state.completed,
         total: state.total,
+        percent: None,
     });
 }
 
@@ -212,6 +222,7 @@ fn unix_attributes(mode: u32) -> u32 {
 pub(super) fn extract<F, C>(
     plan: &ExtractPlan,
     password: Option<&ArchivePassword>,
+    meter: &ExtractMeter<'_>,
     progress: &mut F,
     mut cancelled: C,
 ) -> ExtractResult<ExtractSummary>
@@ -228,6 +239,7 @@ where
     let mut archive =
         ArchiveReader::new(file, password).map_err(|error| map_error(error, password_provided))?;
     let total = archive.archive().files.len();
+    meter.set_total(archive.archive().files.iter().map(|file| file.size).sum());
     let mut completed = 0usize;
     let mut skipped_links = 0usize;
     let mut symlinks = Vec::new();
@@ -236,15 +248,21 @@ where
     progress(ExtractProgress {
         completed,
         total: Some(total),
+        percent: None,
     });
     archive
         .for_each_entries_with_decision(|entry, reader| {
             if cancelled() {
                 return Ok(EntryDecision::Stop);
             }
-            if let Err(error) =
-                extract_entry(plan, entry, reader, &mut symlinks, &mut skipped_links)
-            {
+            if let Err(error) = extract_entry(
+                plan,
+                entry,
+                reader,
+                meter,
+                &mut symlinks,
+                &mut skipped_links,
+            ) {
                 extract_error = Some(error);
                 return Ok(EntryDecision::Stop);
             }
@@ -252,6 +270,7 @@ where
             progress(ExtractProgress {
                 completed,
                 total: Some(total),
+                percent: None,
             });
             Ok(EntryDecision::Continue)
         })
@@ -274,6 +293,7 @@ fn extract_entry(
     plan: &ExtractPlan,
     entry: &ArchiveEntry,
     reader: &mut dyn Read,
+    meter: &ExtractMeter<'_>,
     symlinks: &mut Vec<DeferredSymlink>,
     skipped_links: &mut usize,
 ) -> ExtractResult<()> {
@@ -306,7 +326,7 @@ fn extract_entry(
         }
         let mut out = File::create(&out_path)
             .with_context(|| format!("Could not create {}", out_path.display()))?;
-        let mut limited = reader.take(entry.size);
+        let mut limited = meter.wrap(reader.take(entry.size));
         io::copy(&mut limited, &mut out)
             .with_context(|| format!("Could not write {}", out_path.display()))?;
     }
