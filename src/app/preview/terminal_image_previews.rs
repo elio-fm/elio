@@ -715,6 +715,7 @@ impl App {
             || self.overlays.open_with.is_some()
             || self.overlays.item_details.is_some()
             || self.fuzzy_finder.search.is_some()
+            || self.overlays.pattern_select.is_some()
             || self.overlays.help
     }
 

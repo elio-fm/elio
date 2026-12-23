@@ -3,6 +3,7 @@ mod directory_loading;
 mod filtering;
 mod git_status;
 mod item_dragging;
+mod pattern_matching;
 mod selection;
 mod selection_navigation;
 mod tabs;

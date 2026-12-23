@@ -89,8 +89,17 @@ pub(crate) enum NavigationRepeatKey {
     End,
 }
 
+/// The "select by pattern" prompt.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PatternSelectPrompt {
+    pub(crate) pattern: String,
+    /// Cursor position in characters.
+    pub(crate) cursor: usize,
+}
+
 #[derive(Default)]
 pub(crate) struct OverlayState {
+    pub(crate) pattern_select: Option<PatternSelectPrompt>,
     pub(crate) goto: Option<GotoMenu>,
     pub(crate) open_with: Option<ApplicationSelection>,
     pub(crate) item_details: Option<crate::item_details::ItemDetails>,
@@ -356,6 +365,7 @@ impl App {
             || self.overlays.item_details.is_some()
             || self.overlays.help
             || self.duplicates_is_open()
+            || self.pattern_select_is_open()
     }
 
     pub(crate) fn git_branch(&self) -> Option<&str> {

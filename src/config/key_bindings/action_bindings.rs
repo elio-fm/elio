@@ -50,6 +50,7 @@ pub(crate) enum Action {
     JumpFirst,
     JumpLast,
     SelectAll,
+    SelectPattern,
     HistoryBack,
     HistoryForward,
     Sort,
@@ -595,6 +596,7 @@ pub(crate) struct KeyBindings {
     pub jump_first: KeyList,
     pub jump_last: KeyList,
     pub select_all: KeyList,
+    pub select_pattern: KeyList,
     pub history_back: KeyList,
     pub history_forward: KeyList,
     pub sort: KeyList,
@@ -692,7 +694,7 @@ impl KeyBindings {
             .collect()
     }
 
-    pub(super) fn bindings(&self) -> [(&KeyList, Action); 77] {
+    pub(super) fn bindings(&self) -> [(&KeyList, Action); 78] {
         [
             (&self.clear_selection, Action::ClearSelection),
             (&self.cancel, Action::Cancel),
@@ -734,6 +736,7 @@ impl KeyBindings {
             (&self.jump_first, Action::JumpFirst),
             (&self.jump_last, Action::JumpLast),
             (&self.select_all, Action::SelectAll),
+            (&self.select_pattern, Action::SelectPattern),
             (&self.history_back, Action::HistoryBack),
             (&self.history_forward, Action::HistoryForward),
             (&self.sort, Action::Sort),

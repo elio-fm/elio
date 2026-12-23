@@ -9,6 +9,7 @@ mod local_filter;
 mod mouse;
 mod navigation;
 mod open_with;
+mod pattern_select;
 mod portal;
 mod preview;
 mod preview_wheel;

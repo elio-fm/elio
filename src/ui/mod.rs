@@ -146,6 +146,8 @@ pub fn render(frame: &mut Frame<'_>, app: &App, state: &mut ScreenRegions) {
         overlays::render_open_with_overlay(frame, area, app, state, palette);
     } else if app.search_is_open() {
         overlays::render_fuzzy_finder_overlay(frame, area, app, state, palette);
+    } else if app.pattern_select_is_open() {
+        overlays::render_pattern_select_overlay(frame, area, app, state, palette);
     } else if app.overlays.help {
         overlays::render_help_overlay(frame, area, app, state, palette);
     }

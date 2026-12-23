@@ -309,6 +309,7 @@ fn fullscreen_preview_explicit_commands_exit_before_dispatch() {
         Action::SymlinkAbsolute,
         Action::SymlinkRelative,
         Action::SelectAll,
+        Action::SelectPattern,
         Action::CopyToClipboard,
         Action::SearchFolders,
         Action::SearchFiles,

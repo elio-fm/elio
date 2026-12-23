@@ -144,6 +144,48 @@ fn create_overlay_scrolls_to_keep_the_active_line_visible() {
 }
 
 #[test]
+fn pattern_select_overlay_shows_the_match_count_and_closes_on_an_outside_click() {
+    let root = temp_path("pattern-select-overlay");
+    fs::create_dir_all(&root).expect("failed to create temp root");
+    for name in ["a.txt", "b.txt", "c.md"] {
+        fs::write(root.join(name), "content").expect("failed to write test file");
+    }
+    let mut app = App::new_at(root.clone()).expect("app should load temp directory");
+    let mut terminal = Terminal::new(TestBackend::new(90, 24)).expect("terminal should init");
+
+    app.open_pattern_select();
+    for ch in "*.txt".chars() {
+        app.handle_event(Event::Key(KeyEvent::from(KeyCode::Char(ch))))
+            .expect("typing should succeed");
+    }
+    let state = draw_ui(&mut terminal, &mut app);
+    let panel = state.rename_panel.expect("prompt should render a panel");
+    let text = (panel.y..panel.bottom())
+        .map(|row| rect_row_text(terminal.backend().buffer(), panel, row))
+        .collect::<String>();
+    assert!(text.contains("*.txt"), "{text}");
+    assert!(text.contains("2 matches"), "{text}");
+
+    app.input.screen_regions = state;
+    let click = |column, row| {
+        Event::Mouse(crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column,
+            row,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        })
+    };
+    app.handle_event(click(panel.x + 1, panel.y + 1))
+        .expect("click should be handled");
+    assert!(app.pattern_select_is_open());
+    app.handle_event(click(0, 0))
+        .expect("click should be handled");
+    assert!(!app.pattern_select_is_open());
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[test]
 fn bulk_rename_overlay_scrolls_to_keep_the_active_row_visible() {
     let root = temp_path("bulk-rename-overlay-scroll");
     fs::create_dir_all(&root).expect("failed to create temp root");
