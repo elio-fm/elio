@@ -193,6 +193,7 @@ pub(crate) struct ArchiveCreateBuild {
     pub(crate) token: u64,
     pub(crate) completed: usize,
     pub(crate) total: usize,
+    pub(crate) percent: Option<u8>,
     /// `true` on the final result; `false` on intermediate progress updates.
     pub(crate) done: bool,
     /// Populated only when `done = true`.
@@ -212,6 +213,7 @@ pub(crate) struct ArchiveExtractBuild {
     pub(crate) token: u64,
     pub(crate) completed: usize,
     pub(crate) total: Option<usize>,
+    pub(crate) percent: Option<u8>,
     /// `true` on the final result; `false` on intermediate progress updates.
     pub(crate) done: bool,
     /// Populated only when `done = true`.
@@ -228,6 +230,7 @@ pub(crate) struct ArchiveExtractBuild {
 pub(crate) struct PasteBuild {
     pub(crate) token: u64,
     pub(crate) completed: usize,
+    pub(crate) percent: Option<u8>,
     /// `true` on the final result; `false` on intermediate progress updates.
     pub(crate) done: bool,
     /// Populated only when `done = true`.

@@ -12,6 +12,28 @@ fn temp_path(label: &str) -> PathBuf {
     std::env::temp_dir().join(format!("elio-paste-{label}-{unique}"))
 }
 
+/// Runs `work` with a meter that is cancelled once `cancel_at` accepts the last
+/// reported percentage. Returns the percentages and the result.
+fn with_meter<T>(
+    cancel_at: impl Fn(u8) -> bool,
+    work: impl FnOnce(&PasteMeter<'_>) -> T,
+) -> (Vec<u8>, T) {
+    let percents = std::cell::RefCell::new(Vec::new());
+    let mut emit = |update: PasteUpdate| percents.borrow_mut().extend(update.percent);
+    let mut cancelled = || {
+        percents
+            .borrow()
+            .last()
+            .is_some_and(|last| cancel_at(*last))
+    };
+    let initial = PasteUpdate {
+        completed: 0,
+        percent: None,
+    };
+    let result = work(&PasteMeter::new(initial, &mut emit, &mut cancelled));
+    (percents.into_inner(), result)
+}
+
 #[test]
 fn duplicate_plain_name_uses_underscore_suffixes() {
     let dir = temp_path("plain");
@@ -56,7 +78,12 @@ fn copy_recursive_refuses_directory_into_itself() {
     let dest = source.join("source");
     fs::create_dir_all(&source).expect("failed to create source dir");
     fs::write(source.join("file.txt"), "data").expect("failed to write source file");
-    let error = copy_recursive(&source, &dest, false).expect_err("copy should be rejected");
+    let error = with_meter(
+        |_| false,
+        |meter| copy_recursive(&source, &dest, false, meter),
+    )
+    .1
+    .expect_err("copy should be rejected");
     assert!(
         error
             .to_string()
@@ -103,7 +130,12 @@ fn copy_recursive_for_move_keeps_symlinks_and_folder_permissions() {
     fs::set_permissions(source.join("private"), fs::Permissions::from_mode(0o700))
         .expect("failed to set permissions");
 
-    copy_recursive(&source, &dest, true).expect("copy should succeed");
+    with_meter(
+        |_| false,
+        |meter| copy_recursive(&source, &dest, true, meter),
+    )
+    .1
+    .expect("copy should succeed");
 
     assert_eq!(
         fs::read_link(dest.join("link")).expect("link should stay a symlink"),
@@ -288,7 +320,12 @@ fn paste_force_copy_for_move_keeps_symlinks_when_merging_folders() {
     symlink("real.txt", source.join("link")).expect("failed to create symlink");
     fs::write(dest.join("link"), "in the way").expect("failed to write dest file");
 
-    copy_overwriting(&source, &dest, true).expect("copy should succeed");
+    with_meter(
+        |_| false,
+        |meter| copy_overwriting(&source, &dest, true, meter),
+    )
+    .1
+    .expect("copy should succeed");
 
     assert_eq!(
         fs::read_link(dest.join("link")).expect("link should stay a symlink"),
@@ -374,4 +411,106 @@ fn replace_entry_puts_the_original_back_when_placing_fails() {
     );
     assert!(leftover_temp_names(&root).is_empty());
     fs::remove_dir_all(&root).expect("failed to remove temp root");
+}
+
+// Byte-level progress and cancellation.
+
+const BIG: usize = 24 * 1024 * 1024;
+
+fn big_tree(label: &str) -> (PathBuf, PathBuf) {
+    let root = temp_path(label);
+    let source = root.join("source");
+    fs::create_dir_all(source.join("sub")).unwrap();
+    fs::write(source.join("small.txt"), "small").unwrap();
+    fs::write(source.join("sub/big.bin"), vec![7; BIG]).unwrap();
+    (root, source)
+}
+
+#[test]
+fn copying_a_folder_reports_byte_percentages() {
+    let (root, source) = big_tree("percent");
+    let dest = root.join("dest");
+    let (percents, result) = with_meter(
+        |_| false,
+        |meter| {
+            meter.set_total(tree_bytes(&source, false, meter));
+            copy_new(&source, &dest, false, meter)
+        },
+    );
+    result.unwrap();
+    assert!(percents.is_sorted(), "{percents:?}");
+    assert_eq!(percents.last(), Some(&100));
+    assert_eq!(fs::read(dest.join("sub/big.bin")).unwrap(), vec![7; BIG]);
+    assert_eq!(fs::read(dest.join("small.txt")).unwrap(), b"small");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn cancelling_inside_a_file_removes_the_partial_copy() {
+    let (root, source) = big_tree("cancel-inside");
+    let dest = root.join("dest");
+    let (_, result) = with_meter(
+        |percent| percent >= 1,
+        |meter| {
+            meter.set_total(BIG as u64);
+            copy_new(&source, &dest, false, meter)
+        },
+    );
+    assert!(result.is_err());
+    assert!(!dest.exists());
+    assert!(source.join("sub/big.bin").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn cancelling_an_overwrite_keeps_the_existing_file() {
+    let (root, source) = big_tree("cancel-overwrite");
+    let dest = root.join("existing.bin");
+    fs::write(&dest, "existing").unwrap();
+    let (_, result) = with_meter(
+        |percent| percent >= 1,
+        |meter| {
+            meter.set_total(BIG as u64);
+            copy_overwriting(&source.join("sub/big.bin"), &dest, false, meter)
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(fs::read(&dest).unwrap(), b"existing");
+    assert!(leftover_temp_names(&root).is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn copy_file_keeps_permissions_and_reads_virtual_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_path("copy-file");
+    fs::create_dir_all(&root).unwrap();
+    let source = root.join("script.sh");
+    let dest = root.join("copy.sh");
+    fs::write(&source, "#!/bin/sh").unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o555)).unwrap();
+    let (_, result) = with_meter(|_| false, |meter| copy_file(&source, &dest, meter));
+    result.unwrap();
+    assert_eq!(fs::read(&dest).unwrap(), b"#!/bin/sh");
+    let mode = fs::metadata(&dest).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o555);
+
+    // Reports a size of 0, but has content.
+    let dest = root.join("version");
+    let (_, result) = with_meter(
+        |_| false,
+        |meter| copy_file(Path::new("/proc/version"), &dest, meter),
+    );
+    result.unwrap();
+    assert_eq!(fs::read(&dest).unwrap(), fs::read("/proc/version").unwrap());
+
+    let empty = root.join("empty");
+    fs::write(&empty, "").unwrap();
+    let dest = root.join("empty-copy");
+    let (_, result) = with_meter(|_| false, |meter| copy_file(&empty, &dest, meter));
+    result.unwrap();
+    assert_eq!(fs::metadata(&dest).unwrap().len(), 0);
+    fs::remove_dir_all(root).unwrap();
 }

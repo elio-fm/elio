@@ -146,6 +146,11 @@ fn active_system_paste_and_drop_use_only_the_left_progress_chip() {
     let rendered = row_text(&render_footer(&system_paste, 100), 0);
     assert!(rendered.contains("Copying 0/1"), "{rendered:?}");
     assert!(!rendered.contains("Pasting files"), "{rendered:?}");
+    system_paste
+        .file_operations
+        .update_paste_progress(0, Some(39));
+    let rendered = row_text(&render_footer(&system_paste, 100), 0);
+    assert!(rendered.contains(" Copying 0/1 - 39% "), "{rendered:?}");
 
     let mut drop = App::new_at(destination.clone()).unwrap();
     let preparation =

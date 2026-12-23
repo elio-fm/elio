@@ -1,13 +1,16 @@
 use super::{
     creation::{
-        CreateArchivePlan, CreateArchiveProgress, CreateArchiveSummary, archive_name,
-        archived_symlink_target, count_archive_items, unique_staging_path,
+        CreateArchivePlan, CreateArchiveProgress, CreateArchiveSummary, CreateMeter, archive_name,
+        archived_symlink_target, content_bytes, count_archive_items, unique_staging_path,
     },
-    extraction::{ExtractFormat, ExtractPlan, ExtractProgress, ExtractResult, ExtractSummary},
+    extraction::{
+        ExtractFormat, ExtractMeter, ExtractPlan, ExtractProgress, ExtractResult, ExtractSummary,
+    },
     path_safety::{
         DeferredSymlink, checked_output_path, extract_deferred_symlinks, safe_relative_link_target,
     },
 };
+use crate::byte_progress::Metered;
 use anyhow::{Context, Result, bail};
 use bzip2::read::BzDecoder;
 use bzip2::{Compression as BzCompression, write::BzEncoder};
@@ -30,6 +33,7 @@ pub(super) enum Compression {
 pub(super) fn create<F, C>(
     plan: &CreateArchivePlan,
     compression: Compression,
+    meter: &CreateMeter<'_>,
     mut progress: F,
     cancelled: C,
 ) -> Result<CreateArchiveSummary>
@@ -37,46 +41,27 @@ where
     F: FnMut(CreateArchiveProgress),
     C: Fn() -> bool,
 {
-    let total = count_archive_items(plan)?;
+    let (total, bytes) = count_archive_items(plan, tar_entry_bytes)?;
+    meter.set_total(bytes);
     progress(CreateArchiveProgress {
         completed: 0,
         total,
+        percent: None,
     });
 
     let staging_path = unique_staging_path(&plan.output_path)?;
     let file = File::create_new(&staging_path)
         .with_context(|| format!("Could not create {}", staging_path.display()))?;
-    let result = match compression {
-        Compression::None => write_archive(file, plan, total, &mut progress, cancelled)
-            .map(|(completed, _)| completed),
-        Compression::Gzip => {
-            let encoder = GzEncoder::new(file, GzCompression::default());
-            let (completed, encoder) =
-                write_archive(encoder, plan, total, &mut progress, cancelled)?;
-            encoder
-                .finish()
-                .context("Could not finish TAR.GZ archive")?;
-            Ok(completed)
-        }
-        Compression::Xz => {
-            let encoder = xz2::write::XzEncoder::new(file, 6);
-            let (completed, encoder) =
-                write_archive(encoder, plan, total, &mut progress, cancelled)?;
-            encoder
-                .finish()
-                .context("Could not finish TAR.XZ archive")?;
-            Ok(completed)
-        }
-        Compression::Bzip2 => {
-            let encoder = BzEncoder::new(file, BzCompression::default());
-            let (completed, encoder) =
-                write_archive(encoder, plan, total, &mut progress, cancelled)?;
-            encoder
-                .finish()
-                .context("Could not finish TAR.BZ2 archive")?;
-            Ok(completed)
-        }
-    }
+    // Every failure, cancellation included, must reach the cleanup below.
+    let result = write_compressed(
+        file,
+        compression,
+        plan,
+        total,
+        meter,
+        &mut progress,
+        cancelled,
+    )
     .and_then(|completed| {
         fs::rename(&staging_path, &plan.output_path).with_context(|| {
             format!(
@@ -98,10 +83,63 @@ where
     result
 }
 
+fn write_compressed<F, C>(
+    file: File,
+    compression: Compression,
+    plan: &CreateArchivePlan,
+    total: usize,
+    meter: &CreateMeter<'_>,
+    progress: &mut F,
+    cancelled: C,
+) -> Result<usize>
+where
+    F: FnMut(CreateArchiveProgress),
+    C: Fn() -> bool,
+{
+    match compression {
+        Compression::None => write_archive(file, plan, total, meter, progress, cancelled)
+            .map(|(completed, _)| completed),
+        Compression::Gzip => {
+            let encoder = GzEncoder::new(file, GzCompression::default());
+            let (completed, encoder) =
+                write_archive(encoder, plan, total, meter, progress, cancelled)?;
+            encoder
+                .finish()
+                .context("Could not finish TAR.GZ archive")?;
+            Ok(completed)
+        }
+        Compression::Xz => {
+            let encoder = xz2::write::XzEncoder::new(file, 6);
+            let (completed, encoder) =
+                write_archive(encoder, plan, total, meter, progress, cancelled)?;
+            encoder
+                .finish()
+                .context("Could not finish TAR.XZ archive")?;
+            Ok(completed)
+        }
+        Compression::Bzip2 => {
+            let encoder = BzEncoder::new(file, BzCompression::default());
+            let (completed, encoder) =
+                write_archive(encoder, plan, total, meter, progress, cancelled)?;
+            encoder
+                .finish()
+                .context("Could not finish TAR.BZ2 archive")?;
+            Ok(completed)
+        }
+    }
+}
+
+/// Size of an entry in the TAR stream: a header block, then whole blocks of
+/// content.
+fn tar_entry_bytes(metadata: &fs::Metadata) -> u64 {
+    512 + content_bytes(metadata).next_multiple_of(512)
+}
+
 fn write_archive<W, F, C>(
     writer: W,
     plan: &CreateArchivePlan,
     total: usize,
+    meter: &CreateMeter<'_>,
     progress: &mut F,
     cancelled: C,
 ) -> Result<(usize, W)>
@@ -110,7 +148,7 @@ where
     F: FnMut(CreateArchiveProgress),
     C: Fn() -> bool,
 {
-    let mut builder = tar::Builder::new(writer);
+    let mut builder = tar::Builder::new(meter.wrap(writer));
     let mut state = CreateState {
         selection: &plan.options.selection,
         completed: 0,
@@ -132,7 +170,7 @@ where
     let writer = builder
         .into_inner()
         .context("Could not finish TAR archive")?;
-    Ok((completed, writer))
+    Ok((completed, writer.into_inner()))
 }
 
 struct CreateState<'a, F, C> {
@@ -174,6 +212,7 @@ where
         (state.progress)(CreateArchiveProgress {
             completed: state.completed,
             total: state.total,
+            percent: None,
         });
         return Ok(());
     }
@@ -185,6 +224,7 @@ where
         (state.progress)(CreateArchiveProgress {
             completed: state.completed,
             total: state.total,
+            percent: None,
         });
         for child in state.selection.children(source)? {
             let child_name = child.file_name();
@@ -203,6 +243,7 @@ where
         (state.progress)(CreateArchiveProgress {
             completed: state.completed,
             total: state.total,
+            percent: None,
         });
         return Ok(());
     }
@@ -239,6 +280,7 @@ where
 pub(super) fn extract<F, C>(
     format: ExtractFormat,
     plan: &ExtractPlan,
+    meter: &ExtractMeter<'_>,
     progress: &mut F,
     cancelled: C,
 ) -> ExtractResult<ExtractSummary>
@@ -247,71 +289,62 @@ where
     C: FnMut() -> bool,
 {
     match format {
-        ExtractFormat::Tar => extract_with(format, plan, Ok, progress, cancelled),
+        ExtractFormat::Tar => extract_with(plan, meter, Ok, progress, cancelled),
         ExtractFormat::TarGzip => extract_with(
-            format,
             plan,
+            meter,
             |file| Ok(GzDecoder::new(file)),
             progress,
             cancelled,
         ),
         ExtractFormat::TarXz => extract_with(
-            format,
             plan,
+            meter,
             |file| Ok(XzDecoder::new(file)),
             progress,
             cancelled,
         ),
         ExtractFormat::TarBzip2 => extract_with(
-            format,
             plan,
+            meter,
             |file| Ok(BzDecoder::new(file)),
             progress,
             cancelled,
         ),
-        ExtractFormat::TarZstd => extract_with(format, plan, ZstdDecoder::new, progress, cancelled),
+        ExtractFormat::TarZstd => extract_with(plan, meter, ZstdDecoder::new, progress, cancelled),
         ExtractFormat::Zip | ExtractFormat::SevenZip | ExtractFormat::Rar => {
             unreachable!("non-TAR archives use their own extraction backends")
         }
     }
 }
 
-fn extract_with<R, D, F, C>(
-    format: ExtractFormat,
+fn extract_with<'m, 'a, R, D, F, C>(
     plan: &ExtractPlan,
+    meter: &'m ExtractMeter<'a>,
     decoder: D,
     progress: &mut F,
     cancelled: C,
 ) -> ExtractResult<ExtractSummary>
 where
     R: io::Read,
-    D: Fn(File) -> Result<R, std::io::Error>,
+    D: FnOnce(Metered<'m, 'a, ExtractProgress, File>) -> Result<R, std::io::Error>,
     F: FnMut(ExtractProgress),
     C: FnMut() -> bool,
 {
-    let count_file = File::open(&plan.archive_path)
-        .with_context(|| format!("Could not open {}", plan.archive_path.display()))?;
-    let total = count_entries(decoder(count_file).context("Could not initialize TAR decoder")?)
-        .with_context(|| format!("Could not read {} archive", format.label()))?;
     let file = File::open(&plan.archive_path)
         .with_context(|| format!("Could not open {}", plan.archive_path.display()))?;
+    // The position in the archive file gives the percentage. Counting the
+    // entries up front would mean decompressing everything twice.
+    if let Ok(metadata) = file.metadata() {
+        meter.set_total(metadata.len());
+    }
     extract_reader(
         plan,
-        decoder(file).context("Could not initialize TAR decoder")?,
-        Some(total),
+        decoder(meter.wrap(file)).context("Could not initialize TAR decoder")?,
+        None,
         progress,
         cancelled,
     )
-}
-
-fn count_entries<R: io::Read>(reader: R) -> Result<usize> {
-    let mut archive = tar::Archive::new(reader);
-    let mut total = 0usize;
-    for entry in archive.entries()? {
-        entry?;
-        total += 1;
-    }
-    Ok(total)
 }
 
 fn extract_reader<R, F, C>(
@@ -330,7 +363,11 @@ where
     let mut completed = 0usize;
     let mut skipped_links = 0usize;
     let mut symlinks = Vec::new();
-    progress(ExtractProgress { completed, total });
+    progress(ExtractProgress {
+        completed,
+        total,
+        percent: None,
+    });
     for entry in archive.entries().context("Could not read TAR entries")? {
         if cancelled() {
             break;
@@ -369,7 +406,11 @@ where
                 .with_context(|| format!("Could not extract {}", out_path.display()))?;
         }
         completed += 1;
-        progress(ExtractProgress { completed, total });
+        progress(ExtractProgress {
+            completed,
+            total,
+            percent: None,
+        });
     }
     skipped_links += extract_deferred_symlinks(&plan.dest_dir, symlinks)?;
     Ok(ExtractSummary {

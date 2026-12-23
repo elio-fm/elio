@@ -9,6 +9,7 @@
 mod app;
 mod archive;
 mod background_jobs;
+mod byte_progress;
 mod chooser;
 mod config;
 mod duplicate_finder;

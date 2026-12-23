@@ -1,3 +1,4 @@
+use crate::byte_progress::{ByteMeter, ProgressUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use sevenz_rust2::Password as SevenZipPassword;
 use std::{
@@ -94,19 +95,6 @@ impl ExtractFormat {
             }
         }
     }
-
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Zip => "ZIP",
-            Self::Tar => "TAR",
-            Self::TarGzip => "TAR.GZ",
-            Self::TarXz => "TAR.XZ",
-            Self::TarBzip2 => "TAR.BZ2",
-            Self::TarZstd => "TAR.ZST",
-            Self::SevenZip => "7z",
-            Self::Rar => "RAR",
-        }
-    }
 }
 
 fn unique_destination(parent: &Path, name: &OsStr) -> PathBuf {
@@ -152,7 +140,17 @@ pub(crate) struct ExtractPlan {
 pub(crate) struct ExtractProgress {
     pub(crate) completed: usize,
     pub(crate) total: Option<usize>,
+    /// Filled in by the byte meter; `None` for external tools.
+    pub(crate) percent: Option<u8>,
 }
+
+impl ProgressUpdate for ExtractProgress {
+    fn with_percent(self, percent: Option<u8>) -> Self {
+        Self { percent, ..self }
+    }
+}
+
+pub(super) type ExtractMeter<'a> = ByteMeter<'a, ExtractProgress>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ExtractSummary {
@@ -255,7 +253,7 @@ pub(crate) fn extract_archive_with_password<F, C>(
     plan: &ExtractPlan,
     password: Option<&ArchivePassword>,
     mut progress: F,
-    cancelled: C,
+    mut cancelled: C,
 ) -> ExtractResult<ExtractSummary>
 where
     F: FnMut(ExtractProgress),
@@ -272,20 +270,33 @@ where
     fs::create_dir(&staging_dir)
         .with_context(|| format!("Could not create {}", staging_dir.display()))?;
 
+    let initial = ExtractProgress {
+        completed: 0,
+        total: None,
+        percent: None,
+    };
+    let meter = ExtractMeter::new(initial, &mut progress, &mut cancelled);
+    let mut progress = |update| meter.report(update);
+    let cancelled = || meter.is_cancelled();
     let result = match extraction_plan.backend {
         ExtractBackend::Zip => {
-            super::zip::extract(&extraction_plan, password, &mut progress, cancelled)
+            super::zip::extract(&extraction_plan, password, &meter, &mut progress, cancelled)
         }
         ExtractBackend::Tar(format) => {
-            super::tar::extract(format, &extraction_plan, &mut progress, cancelled)
+            super::tar::extract(format, &extraction_plan, &meter, &mut progress, cancelled)
         }
         ExtractBackend::SevenZip => {
-            super::seven_zip::extract(&extraction_plan, password, &mut progress, cancelled)
+            super::seven_zip::extract(&extraction_plan, password, &meter, &mut progress, cancelled)
         }
         ExtractBackend::ExternalSevenZip => {
             super::external_commands::extract(&extraction_plan, password, &mut progress, cancelled)
         }
     };
+    if meter.stopped() {
+        // Never leave a partial result behind that looks complete.
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(anyhow!("Extraction cancelled").into());
+    }
     let summary = match result {
         Ok(summary) => summary,
         Err(error) => {

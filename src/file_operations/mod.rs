@@ -14,7 +14,6 @@ mod trash_delete;
 pub(crate) use archive_creation::{
     ArchiveCreateOverlay, ArchiveCreateProgress, ArchiveCreateRequest,
 };
-#[cfg(test)]
 pub(crate) use archive_extraction::ArchiveExtractBatchState;
 pub(crate) use archive_extraction::{
     ArchiveExtractPreparation, ArchiveExtractProgress, ArchiveExtractRequest,
