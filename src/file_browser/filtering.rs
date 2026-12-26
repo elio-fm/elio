@@ -45,11 +45,11 @@ impl super::FileBrowserState {
             return;
         }
 
-        let query = query.to_ascii_lowercase();
+        let query = query.to_lowercase();
         self.entries = self
             .unfiltered_entries
             .iter()
-            .filter(|entry| entry.name.to_ascii_lowercase().contains(&query))
+            .filter(|entry| entry.name_key.contains(&query))
             .cloned()
             .collect();
     }
