@@ -11,6 +11,15 @@ pub(crate) struct SelectedPaths {
     ancestor_counts: HashMap<PathBuf, usize>,
 }
 
+/// The outcome of selecting by pattern.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PatternSelection {
+    /// How many shown entries matched the pattern.
+    pub(crate) matched: usize,
+    /// Whether some of them were skipped because of a nesting conflict.
+    pub(crate) blocked: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SelectionChange {
     Inserted,
@@ -171,30 +180,44 @@ impl super::FileBrowserState {
         blocked
     }
 
-    pub(crate) fn count_matching(&self, pattern: &NamePattern) -> usize {
+    /// The shown entries whose names match `pattern`, in display order.
+    pub(crate) fn matching_entries<'a>(
+        &'a self,
+        pattern: &NamePattern,
+    ) -> impl Iterator<Item = &'a crate::filesystem::Entry> {
         self.entries
             .iter()
-            .filter(|entry| pattern.matches(&entry.name))
-            .count()
+            .filter(|entry| pattern.matches_key(&entry.name_key))
     }
 
-    /// Replaces the selection with the shown entries matching `pattern` and
-    /// returns their number. Without a match the selection is kept.
-    pub(crate) fn select_matching(&mut self, pattern: &NamePattern) -> usize {
+    /// Selects the shown entries matching `pattern`. With `replace`, they take
+    /// the place of the current selection, otherwise they are added to it.
+    /// Without a match the selection is kept either way. Like select all, an
+    /// entry nested in or around an already selected item is skipped.
+    pub(crate) fn select_matching(
+        &mut self,
+        pattern: &NamePattern,
+        replace: bool,
+    ) -> PatternSelection {
         let matching: Vec<PathBuf> = self
-            .entries
-            .iter()
-            .filter(|entry| pattern.matches(&entry.name))
+            .matching_entries(pattern)
             .map(|entry| entry.path.clone())
             .collect();
-        if !matching.is_empty() {
+        if replace && !matching.is_empty() {
             self.selected_paths.clear();
         }
-        let count = matching.len();
+        let mut result = PatternSelection {
+            matched: matching.len(),
+            blocked: false,
+        };
         for path in matching {
+            if self.selected_paths.has_nesting_conflict(&path) {
+                result.blocked = true;
+                continue;
+            }
             self.selected_paths.insert(path);
         }
-        count
+        result
     }
 
     pub(crate) fn clear_selection(&mut self) -> bool {

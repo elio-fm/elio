@@ -315,9 +315,17 @@ select_all = []
 }
 
 #[test]
-fn select_pattern_is_unbound_by_default_and_can_be_bound() {
+fn select_pattern_defaults_to_alt_s_and_can_be_rebound() {
     let defaults = Config::default_config();
-    assert!(defaults.keys.select_pattern.0.is_empty());
+    assert!(
+        defaults
+            .keys
+            .select_pattern
+            .matches_event(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('s'),
+                crossterm::event::KeyModifiers::ALT,
+            ))
+    );
 
     let config = Config::from_str(
         r#"

@@ -576,10 +576,16 @@ const TAB_SWITCH_ACTIONS: [&str; 10] = [
 
 fn clipboard_entries(keys: &HelpKeys<'_>) -> Vec<HelpEntry> {
     let kb = keys.kb;
+    let pattern_mode_key = if kb.matches_cancel_key(KeyEvent::from(KeyCode::Tab)) {
+        ""
+    } else {
+        "Tab (in select by pattern)"
+    };
     entries([
         keys.action(&kb.toggle_selection, "toggle selection"),
         keys.action(&kb.select_all, "select all"),
         keys.action(&kb.select_pattern, "select by pattern"),
+        e(pattern_mode_key, "replace or add to selection"),
         keys.action(&kb.clear_selection, "clear selection"),
         keys.action(&kb.yank, "yank (copy)"),
         keys.action(&kb.cut, "cut"),

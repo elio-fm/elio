@@ -144,6 +144,33 @@ fn create_overlay_scrolls_to_keep_the_active_line_visible() {
 }
 
 #[test]
+fn pattern_select_overlay_says_how_many_matches_do_not_fit_the_list() {
+    let root = temp_path("pattern-select-overlay-more");
+    fs::create_dir_all(&root).expect("failed to create temp root");
+    for index in 0..12 {
+        fs::write(root.join(format!("file-{index:02}.txt")), "content")
+            .expect("failed to write test file");
+    }
+    let mut app = App::new_at(root.clone()).expect("app should load temp directory");
+    let mut terminal = Terminal::new(TestBackend::new(90, 30)).expect("terminal should init");
+
+    app.open_pattern_select();
+    app.handle_event(Event::Paste("*.txt".to_string()))
+        .expect("paste should succeed");
+    let state = draw_ui(&mut terminal, &mut app);
+    let panel = state.rename_panel.expect("prompt should render a panel");
+    let text = (panel.y..panel.bottom())
+        .map(|row| rect_row_text(terminal.backend().buffer(), panel, row))
+        .collect::<String>();
+    assert!(text.contains("12 matches"), "{text}");
+    assert!(text.contains("file-06.txt"), "{text}");
+    assert!(!text.contains("file-07.txt"), "{text}");
+    assert!(text.contains("… 5 more"), "{text}");
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[test]
 fn pattern_select_overlay_shows_the_match_count_and_closes_on_an_outside_click() {
     let root = temp_path("pattern-select-overlay");
     fs::create_dir_all(&root).expect("failed to create temp root");
@@ -165,6 +192,18 @@ fn pattern_select_overlay_shows_the_match_count_and_closes_on_an_outside_click()
         .collect::<String>();
     assert!(text.contains("*.txt"), "{text}");
     assert!(text.contains("2 matches"), "{text}");
+    assert!(text.contains("a.txt") && text.contains("b.txt"), "{text}");
+    assert!(!text.contains("c.md"), "{text}");
+    assert!(text.contains("\u{f0131} Replace selection Tab"), "{text}");
+
+    app.handle_event(Event::Key(KeyEvent::from(KeyCode::Tab)))
+        .expect("tab should be handled");
+    let state = draw_ui(&mut terminal, &mut app);
+    let panel = state.rename_panel.expect("prompt should render a panel");
+    let text = (panel.y..panel.bottom())
+        .map(|row| rect_row_text(terminal.backend().buffer(), panel, row))
+        .collect::<String>();
+    assert!(text.contains("\u{f0135} Replace selection Tab"), "{text}");
 
     app.input.screen_regions = state;
     let click = |column, row| {

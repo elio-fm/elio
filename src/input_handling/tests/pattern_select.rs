@@ -38,17 +38,22 @@ fn selected_names(app: &App) -> Vec<String> {
         .collect()
 }
 
+fn match_count(app: &App) -> Option<usize> {
+    app.pattern_select_matches(0).map(|(_, total)| total)
+}
+
 #[test]
-fn enter_replaces_the_selection_with_matching_items() {
+fn enter_adds_the_matching_items_to_the_selection() {
     let (mut app, root) = app_with_files(
         "enter",
         &["Config-Linux.txt", "config-mac.txt", "1bela.md", "bela.md"],
     );
 
     app.open_pattern_select();
-    assert_eq!(app.pattern_select_match_count(), None);
+    assert_eq!(app.pattern_select_replaces(), Some(false));
+    assert_eq!(match_count(&app), None);
     type_text(&mut app, "config*linux.txt");
-    assert_eq!(app.pattern_select_match_count(), Some(1));
+    assert_eq!(match_count(&app), Some(1));
     press(&mut app, KeyCode::Enter);
     assert!(!app.pattern_select_is_open());
     assert_eq!(selected_names(&app), ["Config-Linux.txt"]);
@@ -56,8 +61,73 @@ fn enter_replaces_the_selection_with_matching_items() {
     app.open_pattern_select();
     type_text(&mut app, "?bela*");
     press(&mut app, KeyCode::Enter);
-    assert_eq!(selected_names(&app), ["1bela.md"]);
+    assert_eq!(selected_names(&app), ["1bela.md", "Config-Linux.txt"]);
     assert_eq!(app.file_browser.entries.len(), 4);
+
+    fs::remove_dir_all(root).expect("temp directory should be removed");
+}
+
+#[test]
+fn tab_switches_the_prompt_to_replacing_the_selection() {
+    let (mut app, root) = app_with_files("tab", &["a.txt", "b.txt", "c.md"]);
+    app.open_pattern_select();
+    type_text(&mut app, "*.md");
+    press(&mut app, KeyCode::Enter);
+
+    app.open_pattern_select();
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(app.pattern_select_replaces(), Some(true));
+    type_text(&mut app, "a*");
+    assert_eq!(app.pattern_select_input(), Some(("a*", 2)));
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(selected_names(&app), ["a.txt"]);
+
+    app.open_pattern_select();
+    assert_eq!(app.pattern_select_replaces(), Some(false));
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Tab);
+    type_text(&mut app, "b*");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(selected_names(&app), ["a.txt", "b.txt"]);
+
+    fs::remove_dir_all(root).expect("temp directory should be removed");
+}
+
+#[test]
+fn the_match_list_is_limited_but_counts_every_match() {
+    let (mut app, root) = app_with_files("list", &["a1.txt", "a2.txt", "a3.txt", "b.txt"]);
+    app.open_pattern_select();
+    type_text(&mut app, "a*");
+    let (shown, total) = app.pattern_select_matches(2).expect("pattern is typed");
+    assert_eq!(total, 3);
+    let names: Vec<&str> = shown.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["a1.txt", "a2.txt"]);
+
+    fs::remove_dir_all(root).expect("temp directory should be removed");
+}
+
+#[test]
+fn items_nested_in_the_selection_are_skipped() {
+    let (app, root) = app_with_files("nested", &["a.txt"]);
+    drop(app);
+    let folder = root.join("folder");
+    fs::create_dir_all(&folder).expect("folder should be created");
+    fs::write(folder.join("inner.txt"), "").expect("file should be created");
+    let mut app = App::new_at(root.clone()).expect("app should initialize");
+
+    app.open_pattern_select();
+    type_text(&mut app, "folder");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(selected_names(&app), ["folder"]);
+
+    app.set_dir(folder.clone())
+        .expect("entering the folder should succeed");
+    super::helpers::wait_for_directory_load(&mut app);
+    app.open_pattern_select();
+    type_text(&mut app, "*.txt");
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(selected_names(&app), ["folder"]);
+    assert_eq!(app.status, "Cannot select nested paths");
 
     fs::remove_dir_all(root).expect("temp directory should be removed");
 }

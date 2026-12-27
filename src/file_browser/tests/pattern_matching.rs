@@ -3,7 +3,7 @@ use super::super::NamePattern;
 fn matches(pattern: &str, name: &str) -> bool {
     NamePattern::new(pattern)
         .expect("pattern should not be blank")
-        .matches(name)
+        .matches_key(&name.to_lowercase())
 }
 
 #[test]

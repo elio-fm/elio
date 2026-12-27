@@ -1,5 +1,5 @@
 //! The "select by pattern" prompt: selects every shown item whose name matches
-//! a `*` / `?` pattern.
+//! a `*` / `?` pattern, either adding to the selection or replacing it.
 
 use super::local_filter::edit_prompt_text;
 use super::*;
@@ -18,16 +18,39 @@ impl App {
             .map(|prompt| (prompt.pattern.as_str(), prompt.cursor))
     }
 
-    /// How many shown items match so far. `None` while nothing is typed.
-    pub fn pattern_select_match_count(&self) -> Option<usize> {
+    /// Whether the prompt is set to replace the selection.
+    pub fn pattern_select_replaces(&self) -> Option<bool> {
+        self.overlays
+            .pattern_select
+            .as_ref()
+            .map(|prompt| prompt.replace)
+    }
+
+    /// The first `limit` shown items that match so far, and how many match in
+    /// all. `None` while nothing is typed.
+    pub(crate) fn pattern_select_matches(
+        &self,
+        limit: usize,
+    ) -> Option<(Vec<&crate::filesystem::Entry>, usize)> {
         let pattern = NamePattern::new(&self.overlays.pattern_select.as_ref()?.pattern)?;
-        Some(self.file_browser.count_matching(&pattern))
+        let mut shown = Vec::with_capacity(limit);
+        let mut total = 0;
+        for entry in self.file_browser.matching_entries(&pattern) {
+            if shown.len() < limit {
+                shown.push(entry);
+            }
+            total += 1;
+        }
+        Some((shown, total))
     }
 
     pub(crate) fn open_pattern_select(&mut self) {
         self.clear_wheel_scroll();
         self.overlays.help = false;
-        self.overlays.pattern_select = Some(PatternSelectPrompt::default());
+        self.overlays.pattern_select = Some(PatternSelectPrompt {
+            replace: crate::config::ui().select_pattern_replace,
+            ..PatternSelectPrompt::default()
+        });
         self.status.clear();
     }
 
@@ -49,6 +72,10 @@ impl App {
         };
         if key.code == KeyCode::Enter {
             self.confirm_pattern_select();
+        } else if key.code == KeyCode::Tab && key.modifiers.is_empty() {
+            if let Some(prompt) = &mut self.overlays.pattern_select {
+                prompt.replace = !prompt.replace;
+            }
         } else if let Some(prompt) = &mut self.overlays.pattern_select {
             edit_prompt_text(&mut prompt.pattern, &mut prompt.cursor, key);
         }
@@ -61,7 +88,9 @@ impl App {
         let Some(pattern) = NamePattern::new(&prompt.pattern) else {
             return;
         };
-        self.status = match self.file_browser.select_matching(&pattern) {
+        let result = self.file_browser.select_matching(&pattern, prompt.replace);
+        self.status = match result.matched {
+            _ if result.blocked => "Cannot select nested paths".to_string(),
             0 => format!("No match for \"{}\"", prompt.pattern.trim()),
             1 => "Selected 1 item".to_string(),
             count => format!("Selected {count} items"),
