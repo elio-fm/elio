@@ -13,6 +13,9 @@ fn app_with_files(label: &str, names: &[&str]) -> (App, PathBuf) {
         .as_nanos();
     let root = std::env::temp_dir().join(format!("elio-pattern-select-{label}-{unique}"));
     fs::create_dir_all(&root).expect("directory should be created");
+    // Use the canonical form, as navigating does: on Windows the temp directory
+    // can have a short 8.3 name, which would not match the paths after set_dir.
+    let root = root.canonicalize().expect("directory should canonicalize");
     for name in names {
         fs::write(root.join(name), "").expect("file should be created");
     }
