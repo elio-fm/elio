@@ -1,3 +1,4 @@
+use super::NamePattern;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -168,6 +169,32 @@ impl super::FileBrowserState {
             self.selected_paths.insert(path);
         }
         blocked
+    }
+
+    pub(crate) fn count_matching(&self, pattern: &NamePattern) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| pattern.matches(&entry.name))
+            .count()
+    }
+
+    /// Replaces the selection with the shown entries matching `pattern` and
+    /// returns their number. Without a match the selection is kept.
+    pub(crate) fn select_matching(&mut self, pattern: &NamePattern) -> usize {
+        let matching: Vec<PathBuf> = self
+            .entries
+            .iter()
+            .filter(|entry| pattern.matches(&entry.name))
+            .map(|entry| entry.path.clone())
+            .collect();
+        if !matching.is_empty() {
+            self.selected_paths.clear();
+        }
+        let count = matching.len();
+        for path in matching {
+            self.selected_paths.insert(path);
+        }
+        count
     }
 
     pub(crate) fn clear_selection(&mut self) -> bool {

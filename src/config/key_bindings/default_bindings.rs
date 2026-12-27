@@ -89,6 +89,7 @@ impl Default for KeyBindings {
             jump_first: KeyList(vec![KeySpec::named(NamedKey::Home)]),
             jump_last: KeyList(vec![KeySpec::char('G'), KeySpec::named(NamedKey::End)]),
             select_all: KeyList(vec![KeySpec::ctrl_char('a')]),
+            select_pattern: KeyList(Vec::new()),
             history_back: KeyList(vec![KeySpec::alt_named(NamedKey::Left)]),
             history_forward: KeyList(vec![KeySpec::alt_named(NamedKey::Right)]),
             sort: KeyList::one('s'),

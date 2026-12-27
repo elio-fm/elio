@@ -535,6 +535,12 @@ pub(super) fn resolve_key_overrides(
             override_value: overrides.create_folder,
             default: defaults.create_folder.clone(),
         },
+        RawBinding {
+            name: "select_pattern",
+            action: Action::SelectPattern,
+            override_value: overrides.select_pattern,
+            default: defaults.select_pattern.clone(),
+        },
     ];
 
     // Step 1: parse each override independently, falling back to default on
@@ -672,6 +678,7 @@ pub(super) fn resolve_key_overrides(
         jump_first: resolved(32),
         jump_last: resolved(33),
         select_all: resolved(34),
+        select_pattern: resolved(77),
         history_back: resolved(35),
         history_forward: resolved(36),
         sort: resolved(37),

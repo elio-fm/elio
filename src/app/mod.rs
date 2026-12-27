@@ -25,6 +25,6 @@ pub(crate) use self::screen_regions::{ScrollbarDrag, ScrollbarHit, ScrollbarTarg
 pub(crate) use self::scroll_position::scroll_top_for_cursor_with_override;
 pub use self::state::App;
 pub(crate) use self::state::{
-    ClickState, NavigationRepeatKey, PendingTerminalTask, ScrollLane, ScrollState, WheelProfile,
-    WheelTarget,
+    ClickState, NavigationRepeatKey, PatternSelectPrompt, PendingTerminalTask, ScrollLane,
+    ScrollState, WheelProfile, WheelTarget,
 };
