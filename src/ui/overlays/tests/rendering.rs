@@ -1,5 +1,5 @@
 use crate::{
-    app::{App, ScreenRegions},
+    app::{App, ScreenRegions, ScrollbarTarget},
     theme,
     ui::{self, helpers},
 };
@@ -139,6 +139,145 @@ fn create_overlay_scrolls_to_keep_the_active_line_visible() {
         .contains("file-13.txt"),
         "expected the active create line to remain visible at the bottom of the list"
     );
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[test]
+fn pattern_select_overlay_scrolls_the_matches_with_a_scrollbar() {
+    let root = temp_path("pattern-select-overlay-scroll");
+    fs::create_dir_all(&root).expect("failed to create temp root");
+    for index in 0..12 {
+        fs::write(root.join(format!("file-{index:02}.txt")), "content")
+            .expect("failed to write test file");
+    }
+    let mut app = App::new_at(root.clone()).expect("app should load temp directory");
+    let mut terminal = Terminal::new(TestBackend::new(90, 30)).expect("terminal should init");
+    let panel_text = |terminal: &Terminal<TestBackend>, panel: Rect| {
+        (panel.y..panel.bottom())
+            .map(|row| rect_row_text(terminal.backend().buffer(), panel, row))
+            .collect::<String>()
+    };
+
+    app.open_pattern_select();
+    app.handle_event(Event::Paste("*.txt".to_string()))
+        .expect("paste should succeed");
+    let state = draw_ui(&mut terminal, &mut app);
+    let panel = state.rename_panel.expect("prompt should render a panel");
+    let text = panel_text(&terminal, panel);
+    assert!(text.contains("12 matches"), "{text}");
+    assert!(
+        text.contains("file-00.txt") && text.contains("file-07.txt"),
+        "{text}"
+    );
+    assert!(!text.contains("file-08.txt"), "{text}");
+    assert!(!text.contains("more"), "{text}");
+    assert!(
+        state
+            .scrollbar_hits
+            .iter()
+            .any(|hit| hit.target == ScrollbarTarget::PatternSelect),
+        "overflowing matches should draw a scrollbar"
+    );
+
+    for _ in 0..4 {
+        app.handle_event(Event::Key(KeyEvent::from(KeyCode::Down)))
+            .expect("down should scroll");
+    }
+    let state = draw_ui(&mut terminal, &mut app);
+    let panel = state.rename_panel.expect("prompt should render a panel");
+    let text = panel_text(&terminal, panel);
+    assert!(
+        text.contains("file-04.txt") && text.contains("file-11.txt"),
+        "{text}"
+    );
+    assert!(!text.contains("file-03.txt"), "{text}");
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[test]
+fn pattern_select_scrolls_to_the_last_match_in_a_short_terminal() {
+    let root = temp_path("pattern-select-overlay-short");
+    fs::create_dir_all(&root).expect("failed to create temp root");
+    for index in 0..12 {
+        fs::write(root.join(format!("file-{index:02}.txt")), "content")
+            .expect("failed to write test file");
+    }
+    let mut app = App::new_at(root.clone()).expect("app should load temp directory");
+    let mut terminal = Terminal::new(TestBackend::new(90, 16)).expect("terminal should init");
+
+    app.open_pattern_select();
+    app.handle_event(Event::Paste("*.txt".to_string()))
+        .expect("paste should succeed");
+    let state = draw_ui(&mut terminal, &mut app);
+    let list = state
+        .pattern_select_list_area
+        .expect("prompt should render its list");
+    assert!(list.height < 8, "the list should be cut short: {list:?}");
+    app.input.screen_regions = state;
+
+    for _ in 0..20 {
+        app.handle_event(Event::Key(KeyEvent::from(KeyCode::Down)))
+            .expect("down should scroll");
+    }
+    let state = draw_ui(&mut terminal, &mut app);
+    let panel = state.rename_panel.expect("prompt should render a panel");
+    let text = (panel.y..panel.bottom())
+        .map(|row| rect_row_text(terminal.backend().buffer(), panel, row))
+        .collect::<String>();
+    assert!(text.contains("file-11.txt"), "{text}");
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[test]
+fn pattern_select_overlay_shows_the_match_count_and_closes_on_an_outside_click() {
+    let root = temp_path("pattern-select-overlay");
+    fs::create_dir_all(&root).expect("failed to create temp root");
+    for name in ["a.txt", "b.txt", "c.md"] {
+        fs::write(root.join(name), "content").expect("failed to write test file");
+    }
+    let mut app = App::new_at(root.clone()).expect("app should load temp directory");
+    let mut terminal = Terminal::new(TestBackend::new(90, 24)).expect("terminal should init");
+
+    app.open_pattern_select();
+    for ch in "*.txt".chars() {
+        app.handle_event(Event::Key(KeyEvent::from(KeyCode::Char(ch))))
+            .expect("typing should succeed");
+    }
+    let state = draw_ui(&mut terminal, &mut app);
+    let panel = state.rename_panel.expect("prompt should render a panel");
+    let text = (panel.y..panel.bottom())
+        .map(|row| rect_row_text(terminal.backend().buffer(), panel, row))
+        .collect::<String>();
+    assert!(text.contains("*.txt"), "{text}");
+    assert!(text.contains("2 matches"), "{text}");
+    assert!(text.contains("a.txt") && text.contains("b.txt"), "{text}");
+    assert!(!text.contains("c.md"), "{text}");
+    assert!(
+        !state
+            .scrollbar_hits
+            .iter()
+            .any(|hit| hit.target == ScrollbarTarget::PatternSelect),
+        "matches that fit should not draw a scrollbar"
+    );
+
+    app.input.screen_regions = state;
+    let click = |column, row| {
+        Event::Mouse(crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column,
+            row,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        })
+    };
+    app.handle_event(click(panel.x + 1, panel.y + 1))
+        .expect("click should be handled");
+    assert!(app.pattern_select_is_open());
+    app.handle_event(click(0, 0))
+        .expect("click should be handled");
+    assert!(!app.pattern_select_is_open());
 
     fs::remove_dir_all(root).expect("failed to remove temp root");
 }

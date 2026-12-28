@@ -633,6 +633,7 @@ fn run_app(
                 .save_as()
                 .is_some_and(|save| save.is_open() && !save.overwrite())
             || app.local_filter_is_editing()
+            || app.pattern_select_is_open()
             || app.file_operations.create_is_open()
             || app.file_operations.rename_is_open()
             || app.file_operations.bulk_rename_is_open()

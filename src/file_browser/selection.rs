@@ -1,3 +1,4 @@
+use super::NamePattern;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -8,6 +9,15 @@ pub(crate) struct SelectedPaths {
     inner: HashSet<PathBuf>,
     order: Vec<PathBuf>,
     ancestor_counts: HashMap<PathBuf, usize>,
+}
+
+/// The outcome of selecting by pattern.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PatternSelection {
+    /// How many shown entries matched the pattern.
+    pub(crate) matched: usize,
+    /// Whether some of them were skipped because of a nesting conflict.
+    pub(crate) blocked: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,6 +64,22 @@ impl SelectedPaths {
         self.order.push(path.clone());
         self.add_ancestors(&path);
         true
+    }
+
+    /// Adds `paths`, skipping the ones nested in or around an already
+    /// selected item. Returns how many paths were offered and whether some
+    /// were skipped.
+    fn insert_all<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) -> (usize, bool) {
+        let (mut offered, mut blocked) = (0, false);
+        for path in paths {
+            offered += 1;
+            if self.has_nesting_conflict(path) {
+                blocked = true;
+                continue;
+            }
+            self.insert(path.to_path_buf());
+        }
+        (offered, blocked)
     }
 
     pub(crate) fn remove(&mut self, path: &Path) -> bool {
@@ -159,15 +185,30 @@ impl super::FileBrowserState {
     }
 
     pub(crate) fn select_all_visible(&mut self) -> bool {
-        let mut blocked = false;
-        for path in self.entries.iter().map(|entry| entry.path.clone()) {
-            if self.selected_paths.has_nesting_conflict(&path) {
-                blocked = true;
-                continue;
-            }
-            self.selected_paths.insert(path);
-        }
-        blocked
+        let paths = self.entries.iter().map(|entry| entry.path.as_path());
+        self.selected_paths.insert_all(paths).1
+    }
+
+    /// The shown entries whose names match `pattern`, in display order.
+    pub(crate) fn matching_entries<'a>(
+        &'a self,
+        pattern: &NamePattern,
+    ) -> impl Iterator<Item = &'a crate::filesystem::Entry> {
+        self.entries
+            .iter()
+            .filter(|entry| pattern.matches_key(&entry.name_key))
+    }
+
+    /// Adds the shown entries matching `pattern` to the selection, skipping
+    /// nested ones like select all.
+    pub(crate) fn select_matching(&mut self, pattern: &NamePattern) -> PatternSelection {
+        let paths = self
+            .entries
+            .iter()
+            .filter(|entry| pattern.matches_key(&entry.name_key))
+            .map(|entry| entry.path.as_path());
+        let (matched, blocked) = self.selected_paths.insert_all(paths);
+        PatternSelection { matched, blocked }
     }
 
     pub(crate) fn clear_selection(&mut self) -> bool {

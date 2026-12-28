@@ -38,6 +38,7 @@ pub fn render(frame: &mut Frame<'_>, app: &App, state: &mut ScreenRegions) {
     state.archive_password_visibility_btn = None;
     state.create_panel = None;
     state.rename_panel = None;
+    state.pattern_select_list_area = None;
     state.save_as_panel = None;
     state.save_as_confirm_btn = None;
     state.save_as_cancel_btn = None;
@@ -146,6 +147,8 @@ pub fn render(frame: &mut Frame<'_>, app: &App, state: &mut ScreenRegions) {
         overlays::render_open_with_overlay(frame, area, app, state, palette);
     } else if app.search_is_open() {
         overlays::render_fuzzy_finder_overlay(frame, area, app, state, palette);
+    } else if app.pattern_select_is_open() {
+        overlays::render_pattern_select_overlay(frame, area, app, state, palette);
     } else if app.overlays.help {
         overlays::render_help_overlay(frame, area, app, state, palette);
     }

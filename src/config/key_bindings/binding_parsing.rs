@@ -75,6 +75,7 @@ pub(in crate::config) struct KeysConfigOverride {
     pub(super) jump_first: Option<KeyConfigOverride>,
     pub(super) jump_last: Option<KeyConfigOverride>,
     pub(super) select_all: Option<KeyConfigOverride>,
+    pub(super) select_pattern: Option<KeyConfigOverride>,
     pub(super) history_back: Option<KeyConfigOverride>,
     pub(super) history_forward: Option<KeyConfigOverride>,
     pub(super) sort: Option<KeyConfigOverride>,

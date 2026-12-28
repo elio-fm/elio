@@ -313,3 +313,26 @@ select_all = []
     assert_eq!(config.keys.action_for('A'), Some(Action::CreateFolder));
     assert_eq!(config.keys.action_for('a'), Some(Action::Create));
 }
+
+#[test]
+fn select_pattern_defaults_to_alt_s_and_can_be_rebound() {
+    let defaults = Config::default_config();
+    assert!(
+        defaults
+            .keys
+            .select_pattern
+            .matches_event(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('s'),
+                crossterm::event::KeyModifiers::ALT,
+            ))
+    );
+
+    let config = Config::from_str(
+        r#"
+[keys]
+select_pattern = "*"
+"#,
+    )
+    .expect("config should parse");
+    assert_eq!(config.keys.action_for('*'), Some(Action::SelectPattern));
+}

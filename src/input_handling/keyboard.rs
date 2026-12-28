@@ -94,6 +94,11 @@ impl App {
             return self.paste_into_local_filter(text);
         }
 
+        if self.pattern_select_is_open() {
+            self.paste_into_pattern_select(&single_line_paste_text(text));
+            return Ok(());
+        }
+
         if !self.blocks_file_drag_and_drop() && !self.chooser_mode() && !self.preview_fullscreen() {
             self.paste_system_file_clipboard()?;
         }
@@ -131,6 +136,7 @@ impl App {
             || self.file_operations.bulk_rename_is_open()
             || self.fuzzy_finder.search.is_some()
             || self.local_filter_is_editing()
+            || self.pattern_select_is_open()
     }
 
     #[cfg(any(
@@ -240,6 +246,8 @@ impl App {
             Some(SystemClipboardTextTarget::Search)
         } else if self.local_filter_is_editing() {
             Some(SystemClipboardTextTarget::LocalFilter)
+        } else if self.pattern_select_is_open() {
+            Some(SystemClipboardTextTarget::PatternSelect)
         } else {
             None
         }
@@ -598,6 +606,11 @@ impl App {
             return self.handle_local_filter_key(key);
         }
 
+        if self.pattern_select_is_open() {
+            self.handle_pattern_select_key(key);
+            return Ok(());
+        }
+
         let key_bindings = crate::config::key_bindings();
         if key_bindings.matches_clear_selection_key(key)
             && !self.file_browser.selected_paths.is_empty()
@@ -800,6 +813,7 @@ impl App {
             Action::JumpFirst => self.select_index(0),
             Action::JumpLast => self.jump_last(),
             Action::SelectAll => self.select_all(),
+            Action::SelectPattern => self.open_pattern_select(),
             Action::HistoryBack => return self.go_back(),
             Action::HistoryForward => return self.go_forward(),
             Action::Sort => self.cycle_sort_mode()?,
@@ -1134,6 +1148,7 @@ pub(super) fn fullscreen_preview_exits_then_dispatches(action: crate::config::Ac
             | Action::SymlinkAbsolute
             | Action::SymlinkRelative
             | Action::SelectAll
+            | Action::SelectPattern
             | Action::CopyToClipboard
             | Action::CopyItem
             | Action::SearchFolders

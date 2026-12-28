@@ -30,11 +30,6 @@ impl LocalFilter {
     pub(crate) fn finish_editing(&mut self) {
         self.active = false;
     }
-
-    pub(crate) fn move_cursor(&mut self, delta: isize) {
-        let max = self.query.chars().count() as isize;
-        self.cursor = (self.cursor as isize + delta).clamp(0, max) as usize;
-    }
 }
 
 impl super::FileBrowserState {

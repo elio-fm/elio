@@ -33,6 +33,9 @@ impl App {
         if self.file_operations.editor_rename_confirm_is_open() {
             return target == ScrollbarTarget::EditorRenameConfirm;
         }
+        if self.pattern_select_is_open() {
+            return target == ScrollbarTarget::PatternSelect;
+        }
         if self.goto_is_open() || self.file_operations.copy_is_open() {
             return false;
         }
@@ -206,6 +209,11 @@ impl App {
 
         if self.fuzzy_finder.search.is_some() {
             return self.handle_search_mouse(mouse);
+        }
+
+        if self.pattern_select_is_open() {
+            self.handle_pattern_select_mouse(mouse);
+            return Ok(());
         }
 
         if let MouseEventKind::Down(MouseButton::Left) = mouse.kind
@@ -511,6 +519,7 @@ impl App {
                     overlay.scroll = scroll_row;
                 }
             }
+            ScrollbarTarget::PatternSelect => self.set_pattern_select_scroll(scroll_row),
             ScrollbarTarget::Restore => {
                 if let Some(overlay) = self.file_operations.restore_overlay_mut() {
                     overlay.scroll = scroll_row;
