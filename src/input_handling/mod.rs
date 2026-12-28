@@ -7,6 +7,7 @@ mod local_filter;
 mod mouse;
 mod open_with;
 mod pattern_select;
+pub(crate) use self::pattern_select::PATTERN_SELECT_LIST_ROWS;
 mod save_as;
 pub(crate) mod text_editing;
 mod wheel_scrolling;

@@ -22,6 +22,7 @@ pub(crate) enum ScrollbarTarget {
     BulkRename,
     EditorRenameConfirm,
     ArchiveCreate,
+    PatternSelect,
 }
 
 #[derive(Clone, Copy, Debug)]

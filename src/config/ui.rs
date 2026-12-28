@@ -185,9 +185,6 @@ pub(crate) struct UiConfig {
     pub narrow_metadata: Option<MetadataFields>,
     pub statusbar_metadata: StatusbarFields,
     pub start_in_grid: bool,
-    /// Whether the select by pattern prompt opens set to replace the
-    /// selection instead of adding to it. Tab switches it in the prompt.
-    pub select_pattern_replace: bool,
 }
 
 impl Default for UiConfig {
@@ -204,7 +201,6 @@ impl Default for UiConfig {
             narrow_metadata: None,
             statusbar_metadata: StatusbarFields::default(),
             start_in_grid: false,
-            select_pattern_replace: false,
         }
     }
 }
@@ -222,7 +218,6 @@ pub(super) struct UiConfigOverride {
     narrow_metadata: Option<MetadataFields>,
     statusbar_metadata: Option<StatusbarFields>,
     start_in_grid: Option<bool>,
-    select_pattern_replace: Option<bool>,
 }
 
 impl UiConfig {
@@ -259,9 +254,6 @@ impl UiConfig {
         }
         if let Some(start_in_grid) = overrides.start_in_grid {
             self.start_in_grid = start_in_grid;
-        }
-        if let Some(select_pattern_replace) = overrides.select_pattern_replace {
-            self.select_pattern_replace = select_pattern_replace;
         }
     }
 

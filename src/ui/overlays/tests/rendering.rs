@@ -1,5 +1,5 @@
 use crate::{
-    app::{App, ScreenRegions},
+    app::{App, ScreenRegions, ScrollbarTarget},
     theme,
     ui::{self, helpers},
 };
@@ -144,8 +144,8 @@ fn create_overlay_scrolls_to_keep_the_active_line_visible() {
 }
 
 #[test]
-fn pattern_select_overlay_says_how_many_matches_do_not_fit_the_list() {
-    let root = temp_path("pattern-select-overlay-more");
+fn pattern_select_overlay_scrolls_the_matches_with_a_scrollbar() {
+    let root = temp_path("pattern-select-overlay-scroll");
     fs::create_dir_all(&root).expect("failed to create temp root");
     for index in 0..12 {
         fs::write(root.join(format!("file-{index:02}.txt")), "content")
@@ -153,19 +153,45 @@ fn pattern_select_overlay_says_how_many_matches_do_not_fit_the_list() {
     }
     let mut app = App::new_at(root.clone()).expect("app should load temp directory");
     let mut terminal = Terminal::new(TestBackend::new(90, 30)).expect("terminal should init");
+    let panel_text = |terminal: &Terminal<TestBackend>, panel: Rect| {
+        (panel.y..panel.bottom())
+            .map(|row| rect_row_text(terminal.backend().buffer(), panel, row))
+            .collect::<String>()
+    };
 
     app.open_pattern_select();
     app.handle_event(Event::Paste("*.txt".to_string()))
         .expect("paste should succeed");
     let state = draw_ui(&mut terminal, &mut app);
     let panel = state.rename_panel.expect("prompt should render a panel");
-    let text = (panel.y..panel.bottom())
-        .map(|row| rect_row_text(terminal.backend().buffer(), panel, row))
-        .collect::<String>();
+    let text = panel_text(&terminal, panel);
     assert!(text.contains("12 matches"), "{text}");
-    assert!(text.contains("file-06.txt"), "{text}");
-    assert!(!text.contains("file-07.txt"), "{text}");
-    assert!(text.contains("… 5 more"), "{text}");
+    assert!(
+        text.contains("file-00.txt") && text.contains("file-07.txt"),
+        "{text}"
+    );
+    assert!(!text.contains("file-08.txt"), "{text}");
+    assert!(!text.contains("more"), "{text}");
+    assert!(
+        state
+            .scrollbar_hits
+            .iter()
+            .any(|hit| hit.target == ScrollbarTarget::PatternSelect),
+        "overflowing matches should draw a scrollbar"
+    );
+
+    for _ in 0..4 {
+        app.handle_event(Event::Key(KeyEvent::from(KeyCode::Down)))
+            .expect("down should scroll");
+    }
+    let state = draw_ui(&mut terminal, &mut app);
+    let panel = state.rename_panel.expect("prompt should render a panel");
+    let text = panel_text(&terminal, panel);
+    assert!(
+        text.contains("file-04.txt") && text.contains("file-11.txt"),
+        "{text}"
+    );
+    assert!(!text.contains("file-03.txt"), "{text}");
 
     fs::remove_dir_all(root).expect("failed to remove temp root");
 }
@@ -194,16 +220,13 @@ fn pattern_select_overlay_shows_the_match_count_and_closes_on_an_outside_click()
     assert!(text.contains("2 matches"), "{text}");
     assert!(text.contains("a.txt") && text.contains("b.txt"), "{text}");
     assert!(!text.contains("c.md"), "{text}");
-    assert!(text.contains("\u{f0131} Replace selection Tab"), "{text}");
-
-    app.handle_event(Event::Key(KeyEvent::from(KeyCode::Tab)))
-        .expect("tab should be handled");
-    let state = draw_ui(&mut terminal, &mut app);
-    let panel = state.rename_panel.expect("prompt should render a panel");
-    let text = (panel.y..panel.bottom())
-        .map(|row| rect_row_text(terminal.backend().buffer(), panel, row))
-        .collect::<String>();
-    assert!(text.contains("\u{f0135} Replace selection Tab"), "{text}");
+    assert!(
+        !state
+            .scrollbar_hits
+            .iter()
+            .any(|hit| hit.target == ScrollbarTarget::PatternSelect),
+        "matches that fit should not draw a scrollbar"
+    );
 
     app.input.screen_regions = state;
     let click = |column, row| {

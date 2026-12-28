@@ -1,7 +1,11 @@
 use crate::{
-    app::{App, ScreenRegions},
+    app::{App, ScreenRegions, ScrollbarTarget},
+    input_handling::PATTERN_SELECT_LIST_ROWS,
     theme::{self, Palette},
-    ui::helpers,
+    ui::{
+        helpers,
+        scrollbars::{ScrollbarContext, ScrollbarSpec, render_overlay_scrollbar_on_bg},
+    },
 };
 use ratatui::{
     Frame,
@@ -11,15 +15,9 @@ use ratatui::{
     widgets::{Clear, Paragraph},
 };
 
-/// Rows of the match list below the input. The list keeps this height while
-/// typing, so the prompt does not jump around.
-const MATCH_LIST_ROWS: u16 = 8;
-/// The input box, the footer line and the panel's own padding.
-const FIXED_ROWS: u16 = 3 + 1 + 2;
-
-const REPLACE_ON: &str = "󰄵";
-const REPLACE_OFF: &str = "󰄱";
-const REPLACE_LABEL: &str = "Replace selection";
+/// The match count line, the input box and the list's border, plus the
+/// panel's own padding.
+const CHROME_ROWS: u16 = 1 + 3 + 2 + 2;
 
 /// Draws the "select by pattern" prompt. It uses the rename panel's slot, as
 /// only one of these prompts can be open at a time.
@@ -33,10 +31,11 @@ pub(in crate::ui) fn render_pattern_select_overlay(
     let Some((pattern, cursor)) = app.pattern_select_input() else {
         return;
     };
-    let replace = app.pattern_select_replaces().unwrap_or(false);
-    let list_rows = MATCH_LIST_ROWS.min(area.height.saturating_sub(FIXED_ROWS + 2));
+    let list_rows = (PATTERN_SELECT_LIST_ROWS as u16)
+        .min(area.height.saturating_sub(CHROME_ROWS + 2))
+        .max(1);
     let popup_width = area.width.saturating_sub(8).clamp(40, 64);
-    let popup = helpers::centered_rect(area, popup_width, FIXED_ROWS + list_rows);
+    let popup = helpers::centered_rect(area, popup_width, CHROME_ROWS + list_rows);
     state.rename_panel = Some(popup);
 
     frame.render_widget(Clear, popup);
@@ -48,24 +47,42 @@ pub(in crate::ui) fn render_pattern_select_overlay(
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),
-            Constraint::Length(list_rows),
             Constraint::Length(1),
+            Constraint::Length(3),
+            Constraint::Length(list_rows + 2),
         ])
         .split(helpers::inner_with_padding(popup));
 
-    render_input(frame, rows[0], pattern, cursor, palette);
-
-    let matches = app.pattern_select_matches(usize::from(list_rows));
-    if let Some((entries, total)) = &matches {
-        render_match_list(frame, rows[1], entries, *total, palette);
-    }
-    render_footer(
+    let matches = app.pattern_select_matches();
+    render_match_count(frame, rows[0], matches.as_ref().map(Vec::len), palette);
+    render_input(frame, rows[1], pattern, cursor, palette);
+    render_match_list(
         frame,
         rows[2],
-        matches.map(|(_, total)| total),
-        replace,
+        matches.as_deref().unwrap_or_default(),
+        app.pattern_select_scroll(usize::from(list_rows)),
+        state,
         palette,
+    );
+}
+
+/// The match count, as a chip like the result count of the fuzzy finder.
+fn render_match_count(frame: &mut Frame<'_>, area: Rect, total: Option<usize>, palette: Palette) {
+    let label = match total {
+        None => "type a pattern".to_string(),
+        Some(0) => "no matches".to_string(),
+        Some(1) => "1 match".to_string(),
+        Some(count) => format!("{count} matches"),
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(helpers::chip_span(
+            &label,
+            palette.accent_soft,
+            palette.accent_text,
+            true,
+        )))
+        .style(Style::default().bg(palette.chrome_alt)),
+        area,
     );
 }
 
@@ -94,90 +111,65 @@ fn render_input(frame: &mut Frame<'_>, area: Rect, pattern: &str, cursor: usize,
     frame.set_cursor_position((cursor_x, input_area.y));
 }
 
-/// Lists the first matches. When more match than fit, the last row says how
-/// many are left out.
+/// The matches in a fixed-height list that scrolls, with a scrollbar when
+/// they do not fit, like the trash and delete prompt.
 fn render_match_list(
     frame: &mut Frame<'_>,
     area: Rect,
     entries: &[&crate::filesystem::Entry],
-    total: usize,
+    scroll: usize,
+    state: &mut ScreenRegions,
     palette: Palette,
 ) {
-    let rows = usize::from(area.height);
-    if rows == 0 {
-        return;
-    }
-    let shown = if total > rows {
-        rows - 1
-    } else {
-        entries.len()
-    };
-    let name_width = usize::from(area.width.saturating_sub(4)).max(8);
-    let mut lines: Vec<Line<'_>> = entries[..shown]
-        .iter()
-        .map(|entry| {
-            let appearance = theme::resolve_entry(entry);
-            Line::from(vec![
-                Span::raw(" "),
+    frame.render_widget(
+        helpers::rounded_block(palette.path_bg, palette.border),
+        area,
+    );
+    let list_area = area.inner(Margin {
+        horizontal: 1,
+        vertical: 1,
+    });
+    let visible = usize::from(list_area.height);
+    let show_scrollbar = entries.len() > visible;
+    let row_width = list_area
+        .width
+        .saturating_sub(if show_scrollbar { 2 } else { 0 });
+    let name_width = usize::from(row_width.saturating_sub(2)).max(8);
+
+    for (row_offset, entry) in entries.iter().skip(scroll).take(visible).enumerate() {
+        let appearance = theme::resolve_entry(entry);
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
                 Span::styled(appearance.icon, Style::default().fg(appearance.color)),
                 Span::raw(" "),
                 Span::styled(
                     helpers::clamp_label(&entry.name, name_width),
                     Style::default().fg(theme::entry_name_color(&appearance, palette)),
                 ),
-            ])
-        })
-        .collect();
-    if total > shown {
-        lines.push(Line::from(Span::styled(
-            format!("   … {} more", total - shown),
-            Style::default().fg(palette.muted),
-        )));
+            ]))
+            .style(Style::default().bg(palette.path_bg)),
+            Rect {
+                x: list_area.x,
+                y: list_area.y + row_offset as u16,
+                width: row_width,
+                height: 1,
+            },
+        );
     }
-    frame.render_widget(
-        Paragraph::new(lines).style(Style::default().bg(palette.chrome_alt)),
-        area,
-    );
-}
 
-/// The match count on the left, the replace checkbox on the right.
-fn render_footer(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    total: Option<usize>,
-    replace: bool,
-    palette: Palette,
-) {
-    let style = Style::default().bg(palette.chrome_alt);
-    let (count, count_color) = match total {
-        None => (String::new(), palette.muted),
-        Some(0) => (" No matches".to_string(), palette.accent),
-        Some(1) => (" 1 match".to_string(), palette.muted),
-        Some(count) => (format!(" {count} matches"), palette.muted),
-    };
-    let checkbox = Line::from(vec![
-        Span::styled(
-            if replace { REPLACE_ON } else { REPLACE_OFF },
-            Style::default().fg(if replace {
-                palette.accent
-            } else {
-                palette.muted
-            }),
-        ),
-        Span::styled(
-            format!(" {REPLACE_LABEL} "),
-            Style::default().fg(palette.text),
-        ),
-        Span::styled("Tab ", Style::default().fg(palette.muted)),
-    ]);
-    let checkbox_width = u16::try_from(checkbox.width()).unwrap_or(area.width);
-    let [count_area, checkbox_area] = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Min(0), Constraint::Length(checkbox_width)])
-        .areas(area);
-    frame.render_widget(
-        Paragraph::new(count).style(style.fg(count_color)),
-        count_area,
-    );
-    frame.render_widget(Paragraph::new(checkbox).style(style), checkbox_area);
+    if show_scrollbar {
+        render_overlay_scrollbar_on_bg(
+            frame,
+            Rect {
+                x: list_area.x + list_area.width.saturating_sub(1),
+                y: list_area.y,
+                width: 1,
+                height: list_area.height,
+            },
+            ScrollbarSpec::new(entries.len(), visible, scroll),
+            palette,
+            palette.path_bg,
+            ScrollbarContext::new(state, ScrollbarTarget::PatternSelect),
+        );
+    }
 }

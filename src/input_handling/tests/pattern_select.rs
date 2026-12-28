@@ -42,7 +42,7 @@ fn selected_names(app: &App) -> Vec<String> {
 }
 
 fn match_count(app: &App) -> Option<usize> {
-    app.pattern_select_matches(0).map(|(_, total)| total)
+    app.pattern_select_matches().map(|matches| matches.len())
 }
 
 #[test]
@@ -53,7 +53,6 @@ fn enter_adds_the_matching_items_to_the_selection() {
     );
 
     app.open_pattern_select();
-    assert_eq!(app.pattern_select_replaces(), Some(false));
     assert_eq!(match_count(&app), None);
     type_text(&mut app, "config*linux.txt");
     assert_eq!(match_count(&app), Some(1));
@@ -71,40 +70,49 @@ fn enter_adds_the_matching_items_to_the_selection() {
 }
 
 #[test]
-fn tab_switches_the_prompt_to_replacing_the_selection() {
-    let (mut app, root) = app_with_files("tab", &["a.txt", "b.txt", "c.md"]);
+fn arrow_keys_and_the_wheel_scroll_the_match_list() {
+    let names: Vec<String> = (0..12)
+        .map(|index| format!("file-{index:02}.txt"))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (mut app, root) = app_with_files("scroll", &names);
     app.open_pattern_select();
-    type_text(&mut app, "*.md");
-    press(&mut app, KeyCode::Enter);
+    type_text(&mut app, "*.txt");
+    assert_eq!(match_count(&app), Some(12));
+    assert_eq!(app.pattern_select_scroll(8), 0);
 
-    app.open_pattern_select();
-    press(&mut app, KeyCode::Tab);
-    assert_eq!(app.pattern_select_replaces(), Some(true));
-    type_text(&mut app, "a*");
-    assert_eq!(app.pattern_select_input(), Some(("a*", 2)));
-    press(&mut app, KeyCode::Enter);
-    assert_eq!(selected_names(&app), ["a.txt"]);
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(app.pattern_select_scroll(8), 2);
+    press(&mut app, KeyCode::PageDown);
+    assert_eq!(
+        app.pattern_select_scroll(8),
+        4,
+        "stops at the last full page"
+    );
+    press(&mut app, KeyCode::Up);
+    assert_eq!(app.pattern_select_scroll(8), 3);
 
-    app.open_pattern_select();
-    assert_eq!(app.pattern_select_replaces(), Some(false));
-    press(&mut app, KeyCode::Tab);
-    press(&mut app, KeyCode::Tab);
-    type_text(&mut app, "b*");
-    press(&mut app, KeyCode::Enter);
-    assert_eq!(selected_names(&app), ["a.txt", "b.txt"]);
+    let wheel = |kind| {
+        Event::Mouse(crossterm::event::MouseEvent {
+            kind,
+            column: 0,
+            row: 0,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        })
+    };
+    app.handle_event(wheel(crossterm::event::MouseEventKind::ScrollUp))
+        .expect("wheel should be handled");
+    assert_eq!(app.pattern_select_scroll(8), 2);
+    assert!(
+        app.pattern_select_is_open(),
+        "the wheel keeps the prompt open"
+    );
 
-    fs::remove_dir_all(root).expect("temp directory should be removed");
-}
-
-#[test]
-fn the_match_list_is_limited_but_counts_every_match() {
-    let (mut app, root) = app_with_files("list", &["a1.txt", "a2.txt", "a3.txt", "b.txt"]);
-    app.open_pattern_select();
-    type_text(&mut app, "a*");
-    let (shown, total) = app.pattern_select_matches(2).expect("pattern is typed");
-    assert_eq!(total, 3);
-    let names: Vec<&str> = shown.iter().map(|entry| entry.name.as_str()).collect();
-    assert_eq!(names, ["a1.txt", "a2.txt"]);
+    // Typing shows the new matches from the top.
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(app.pattern_select_scroll(8), 0);
+    assert_eq!(app.pattern_select_input(), Some(("*.tx", 4)));
 
     fs::remove_dir_all(root).expect("temp directory should be removed");
 }

@@ -115,14 +115,6 @@ fn config_can_enable_start_in_grid() {
 }
 
 #[test]
-fn select_pattern_adds_to_the_selection_by_default_and_can_replace_it() {
-    assert!(!Config::default_config().ui.select_pattern_replace);
-    let config =
-        Config::from_str("[ui]\nselect_pattern_replace = true").expect("config should parse");
-    assert!(config.ui.select_pattern_replace);
-}
-
-#[test]
 fn config_can_set_grid_zoom() {
     let config = Config::from_str("[ui]\ngrid_zoom = 0").expect("config should parse");
     assert_eq!(config.ui.grid_zoom, 0);

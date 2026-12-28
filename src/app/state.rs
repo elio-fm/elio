@@ -95,8 +95,8 @@ pub(crate) struct PatternSelectPrompt {
     pub(crate) pattern: String,
     /// Cursor position in characters.
     pub(crate) cursor: usize,
-    /// Whether the matches replace the selection instead of being added to it.
-    pub(crate) replace: bool,
+    /// First row of the match list that is shown.
+    pub(crate) scroll: usize,
 }
 
 #[derive(Default)]

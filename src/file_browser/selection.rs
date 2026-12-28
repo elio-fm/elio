@@ -169,8 +169,19 @@ impl super::FileBrowserState {
     }
 
     pub(crate) fn select_all_visible(&mut self) -> bool {
+        let paths: Vec<PathBuf> = self
+            .entries
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect();
+        self.add_to_selection(paths)
+    }
+
+    /// Adds `paths` to the selection and returns whether some were skipped
+    /// because they are nested in or around an already selected item.
+    fn add_to_selection(&mut self, paths: Vec<PathBuf>) -> bool {
         let mut blocked = false;
-        for path in self.entries.iter().map(|entry| entry.path.clone()) {
+        for path in paths {
             if self.selected_paths.has_nesting_conflict(&path) {
                 blocked = true;
                 continue;
@@ -190,34 +201,17 @@ impl super::FileBrowserState {
             .filter(|entry| pattern.matches_key(&entry.name_key))
     }
 
-    /// Selects the shown entries matching `pattern`. With `replace`, they take
-    /// the place of the current selection, otherwise they are added to it.
-    /// Without a match the selection is kept either way. Like select all, an
-    /// entry nested in or around an already selected item is skipped.
-    pub(crate) fn select_matching(
-        &mut self,
-        pattern: &NamePattern,
-        replace: bool,
-    ) -> PatternSelection {
+    /// Adds the shown entries matching `pattern` to the selection, skipping
+    /// nested ones like select all.
+    pub(crate) fn select_matching(&mut self, pattern: &NamePattern) -> PatternSelection {
         let matching: Vec<PathBuf> = self
             .matching_entries(pattern)
             .map(|entry| entry.path.clone())
             .collect();
-        if replace && !matching.is_empty() {
-            self.selected_paths.clear();
-        }
-        let mut result = PatternSelection {
+        PatternSelection {
             matched: matching.len(),
-            blocked: false,
-        };
-        for path in matching {
-            if self.selected_paths.has_nesting_conflict(&path) {
-                result.blocked = true;
-                continue;
-            }
-            self.selected_paths.insert(path);
+            blocked: self.add_to_selection(matching),
         }
-        result
     }
 
     pub(crate) fn clear_selection(&mut self) -> bool {
