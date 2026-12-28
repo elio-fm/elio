@@ -197,6 +197,41 @@ fn pattern_select_overlay_scrolls_the_matches_with_a_scrollbar() {
 }
 
 #[test]
+fn pattern_select_scrolls_to_the_last_match_in_a_short_terminal() {
+    let root = temp_path("pattern-select-overlay-short");
+    fs::create_dir_all(&root).expect("failed to create temp root");
+    for index in 0..12 {
+        fs::write(root.join(format!("file-{index:02}.txt")), "content")
+            .expect("failed to write test file");
+    }
+    let mut app = App::new_at(root.clone()).expect("app should load temp directory");
+    let mut terminal = Terminal::new(TestBackend::new(90, 16)).expect("terminal should init");
+
+    app.open_pattern_select();
+    app.handle_event(Event::Paste("*.txt".to_string()))
+        .expect("paste should succeed");
+    let state = draw_ui(&mut terminal, &mut app);
+    let list = state
+        .pattern_select_list_area
+        .expect("prompt should render its list");
+    assert!(list.height < 8, "the list should be cut short: {list:?}");
+    app.input.screen_regions = state;
+
+    for _ in 0..20 {
+        app.handle_event(Event::Key(KeyEvent::from(KeyCode::Down)))
+            .expect("down should scroll");
+    }
+    let state = draw_ui(&mut terminal, &mut app);
+    let panel = state.rename_panel.expect("prompt should render a panel");
+    let text = (panel.y..panel.bottom())
+        .map(|row| rect_row_text(terminal.backend().buffer(), panel, row))
+        .collect::<String>();
+    assert!(text.contains("file-11.txt"), "{text}");
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[test]
 fn pattern_select_overlay_shows_the_match_count_and_closes_on_an_outside_click() {
     let root = temp_path("pattern-select-overlay");
     fs::create_dir_all(&root).expect("failed to create temp root");

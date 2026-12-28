@@ -1,6 +1,6 @@
 use crate::{
     app::{App, ScreenRegions, ScrollbarTarget},
-    input_handling::PATTERN_SELECT_LIST_ROWS,
+    input_handling::{PATTERN_SELECT_LIST_ROWS, PatternSelectView},
     theme::{self, Palette},
     ui::{
         helpers,
@@ -53,17 +53,15 @@ pub(in crate::ui) fn render_pattern_select_overlay(
         ])
         .split(helpers::inner_with_padding(popup));
 
-    let matches = app.pattern_select_matches();
-    render_match_count(frame, rows[0], matches.as_ref().map(Vec::len), palette);
-    render_input(frame, rows[1], pattern, cursor, palette);
-    render_match_list(
+    let view = app.pattern_select_view(usize::from(list_rows));
+    render_match_count(
         frame,
-        rows[2],
-        matches.as_deref().unwrap_or_default(),
-        app.pattern_select_scroll(usize::from(list_rows)),
-        state,
+        rows[0],
+        view.as_ref().map(|view| view.total),
         palette,
     );
+    render_input(frame, rows[1], pattern, cursor, palette);
+    render_match_list(frame, rows[2], view.as_ref(), state, palette);
 }
 
 /// The match count, as a chip like the result count of the fuzzy finder.
@@ -116,8 +114,7 @@ fn render_input(frame: &mut Frame<'_>, area: Rect, pattern: &str, cursor: usize,
 fn render_match_list(
     frame: &mut Frame<'_>,
     area: Rect,
-    entries: &[&crate::filesystem::Entry],
-    scroll: usize,
+    view: Option<&PatternSelectView<'_>>,
     state: &mut ScreenRegions,
     palette: Palette,
 ) {
@@ -129,14 +126,18 @@ fn render_match_list(
         horizontal: 1,
         vertical: 1,
     });
+    state.pattern_select_list_area = Some(list_area);
+    let Some(view) = view else {
+        return;
+    };
     let visible = usize::from(list_area.height);
-    let show_scrollbar = entries.len() > visible;
+    let show_scrollbar = view.total > visible;
     let row_width = list_area
         .width
         .saturating_sub(if show_scrollbar { 2 } else { 0 });
     let name_width = usize::from(row_width.saturating_sub(2)).max(8);
 
-    for (row_offset, entry) in entries.iter().skip(scroll).take(visible).enumerate() {
+    for (row_offset, entry) in view.entries.iter().enumerate() {
         let appearance = theme::resolve_entry(entry);
         frame.render_widget(
             Paragraph::new(Line::from(vec![
@@ -166,7 +167,7 @@ fn render_match_list(
                 width: 1,
                 height: list_area.height,
             },
-            ScrollbarSpec::new(entries.len(), visible, scroll),
+            ScrollbarSpec::new(view.total, visible, view.scroll),
             palette,
             palette.path_bg,
             ScrollbarContext::new(state, ScrollbarTarget::PatternSelect),

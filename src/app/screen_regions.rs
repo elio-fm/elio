@@ -72,6 +72,7 @@ pub struct ScreenRegions {
     pub archive_password_visibility_btn: Option<Rect>,
     pub create_panel: Option<Rect>,
     pub rename_panel: Option<Rect>,
+    pub pattern_select_list_area: Option<Rect>,
     pub save_as_panel: Option<Rect>,
     pub save_as_confirm_btn: Option<Rect>,
     pub save_as_cancel_btn: Option<Rect>,

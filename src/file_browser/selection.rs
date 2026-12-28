@@ -66,6 +66,22 @@ impl SelectedPaths {
         true
     }
 
+    /// Adds `paths`, skipping the ones nested in or around an already
+    /// selected item. Returns how many paths were offered and whether some
+    /// were skipped.
+    fn insert_all<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) -> (usize, bool) {
+        let (mut offered, mut blocked) = (0, false);
+        for path in paths {
+            offered += 1;
+            if self.has_nesting_conflict(path) {
+                blocked = true;
+                continue;
+            }
+            self.insert(path.to_path_buf());
+        }
+        (offered, blocked)
+    }
+
     pub(crate) fn remove(&mut self, path: &Path) -> bool {
         if !self.inner.remove(path) {
             return false;
@@ -169,26 +185,8 @@ impl super::FileBrowserState {
     }
 
     pub(crate) fn select_all_visible(&mut self) -> bool {
-        let paths: Vec<PathBuf> = self
-            .entries
-            .iter()
-            .map(|entry| entry.path.clone())
-            .collect();
-        self.add_to_selection(paths)
-    }
-
-    /// Adds `paths` to the selection and returns whether some were skipped
-    /// because they are nested in or around an already selected item.
-    fn add_to_selection(&mut self, paths: Vec<PathBuf>) -> bool {
-        let mut blocked = false;
-        for path in paths {
-            if self.selected_paths.has_nesting_conflict(&path) {
-                blocked = true;
-                continue;
-            }
-            self.selected_paths.insert(path);
-        }
-        blocked
+        let paths = self.entries.iter().map(|entry| entry.path.as_path());
+        self.selected_paths.insert_all(paths).1
     }
 
     /// The shown entries whose names match `pattern`, in display order.
@@ -204,14 +202,13 @@ impl super::FileBrowserState {
     /// Adds the shown entries matching `pattern` to the selection, skipping
     /// nested ones like select all.
     pub(crate) fn select_matching(&mut self, pattern: &NamePattern) -> PatternSelection {
-        let matching: Vec<PathBuf> = self
-            .matching_entries(pattern)
-            .map(|entry| entry.path.clone())
-            .collect();
-        PatternSelection {
-            matched: matching.len(),
-            blocked: self.add_to_selection(matching),
-        }
+        let paths = self
+            .entries
+            .iter()
+            .filter(|entry| pattern.matches_key(&entry.name_key))
+            .map(|entry| entry.path.as_path());
+        let (matched, blocked) = self.selected_paths.insert_all(paths);
+        PatternSelection { matched, blocked }
     }
 
     pub(crate) fn clear_selection(&mut self) -> bool {

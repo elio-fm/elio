@@ -42,7 +42,12 @@ fn selected_names(app: &App) -> Vec<String> {
 }
 
 fn match_count(app: &App) -> Option<usize> {
-    app.pattern_select_matches().map(|matches| matches.len())
+    app.pattern_select_match_count()
+}
+
+/// The scroll position of the match list when it shows eight rows.
+fn scroll(app: &App) -> usize {
+    app.pattern_select_view(8).map_or(0, |view| view.scroll)
 }
 
 #[test]
@@ -79,19 +84,15 @@ fn arrow_keys_and_the_wheel_scroll_the_match_list() {
     app.open_pattern_select();
     type_text(&mut app, "*.txt");
     assert_eq!(match_count(&app), Some(12));
-    assert_eq!(app.pattern_select_scroll(8), 0);
+    assert_eq!(scroll(&app), 0);
 
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Down);
-    assert_eq!(app.pattern_select_scroll(8), 2);
+    assert_eq!(scroll(&app), 2);
     press(&mut app, KeyCode::PageDown);
-    assert_eq!(
-        app.pattern_select_scroll(8),
-        4,
-        "stops at the last full page"
-    );
+    assert_eq!(scroll(&app), 4, "stops at the last full page");
     press(&mut app, KeyCode::Up);
-    assert_eq!(app.pattern_select_scroll(8), 3);
+    assert_eq!(scroll(&app), 3);
 
     let wheel = |kind| {
         Event::Mouse(crossterm::event::MouseEvent {
@@ -103,7 +104,7 @@ fn arrow_keys_and_the_wheel_scroll_the_match_list() {
     };
     app.handle_event(wheel(crossterm::event::MouseEventKind::ScrollUp))
         .expect("wheel should be handled");
-    assert_eq!(app.pattern_select_scroll(8), 2);
+    assert_eq!(scroll(&app), 2);
     assert!(
         app.pattern_select_is_open(),
         "the wheel keeps the prompt open"
@@ -111,7 +112,7 @@ fn arrow_keys_and_the_wheel_scroll_the_match_list() {
 
     // Typing shows the new matches from the top.
     press(&mut app, KeyCode::Backspace);
-    assert_eq!(app.pattern_select_scroll(8), 0);
+    assert_eq!(scroll(&app), 0);
     assert_eq!(app.pattern_select_input(), Some(("*.tx", 4)));
 
     fs::remove_dir_all(root).expect("temp directory should be removed");
