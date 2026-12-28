@@ -10,7 +10,7 @@ use super::{
         DeferredSymlink, checked_output_name, extract_deferred_symlinks, safe_relative_link_target,
     },
 };
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use sevenz_rust2::{
     ArchiveEntry, ArchiveReader, ArchiveWriter, EntryDecision, Error, Password,
     encoder_options::{AesEncoderOptions, Lzma2Options},
@@ -124,7 +124,7 @@ where
     C: Fn() -> bool,
 {
     if (state.cancelled)() {
-        return Ok(());
+        bail!("Archive creation cancelled");
     }
     let metadata = fs::symlink_metadata(source)
         .with_context(|| format!("Could not inspect {}", source.display()))?;

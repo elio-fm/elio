@@ -163,10 +163,9 @@ fn run_extract(
             });
 
         match result {
-            Ok(summary) if stopped_early => {
-                request.batch.dest_paths.push(summary.dest_path);
-                break;
-            }
+            // A cancelled archive leaves nothing behind, so there is nothing
+            // to point at either.
+            _ if stopped_early => break,
             Ok(summary) => {
                 if request.batch.is_single_archive() {
                     let name = summary

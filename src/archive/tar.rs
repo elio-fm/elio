@@ -46,13 +46,49 @@ where
     let staging_path = unique_staging_path(&plan.output_path)?;
     let file = File::create_new(&staging_path)
         .with_context(|| format!("Could not create {}", staging_path.display()))?;
-    let result = match compression {
-        Compression::None => write_archive(file, plan, total, &mut progress, cancelled)
-            .map(|(completed, _)| completed),
+    // Every error after the staging file exists, cancelling included, has to
+    // reach the cleanup below.
+    let result = write_compressed_archive(file, plan, compression, total, &mut progress, cancelled)
+        .and_then(|completed| {
+            fs::rename(&staging_path, &plan.output_path).with_context(|| {
+                format!(
+                    "Could not move {} to {}",
+                    staging_path.display(),
+                    plan.output_path.display()
+                )
+            })?;
+            Ok(CreateArchiveSummary {
+                output_path: plan.output_path.clone(),
+                completed,
+            })
+        });
+
+    if result.is_err() {
+        let _ = fs::remove_file(&staging_path);
+    }
+
+    result
+}
+
+fn write_compressed_archive<F, C>(
+    file: File,
+    plan: &CreateArchivePlan,
+    compression: Compression,
+    total: usize,
+    progress: &mut F,
+    cancelled: C,
+) -> Result<usize>
+where
+    F: FnMut(CreateArchiveProgress),
+    C: Fn() -> bool,
+{
+    match compression {
+        Compression::None => {
+            write_archive(file, plan, total, progress, cancelled).map(|(completed, _)| completed)
+        }
         Compression::Gzip => {
             let encoder = GzEncoder::new(file, GzCompression::default());
-            let (completed, encoder) =
-                write_archive(encoder, plan, total, &mut progress, cancelled)?;
+            let (completed, encoder) = write_archive(encoder, plan, total, progress, cancelled)?;
             encoder
                 .finish()
                 .context("Could not finish TAR.GZ archive")?;
@@ -60,8 +96,7 @@ where
         }
         Compression::Xz => {
             let encoder = xz2::write::XzEncoder::new(file, 6);
-            let (completed, encoder) =
-                write_archive(encoder, plan, total, &mut progress, cancelled)?;
+            let (completed, encoder) = write_archive(encoder, plan, total, progress, cancelled)?;
             encoder
                 .finish()
                 .context("Could not finish TAR.XZ archive")?;
@@ -69,33 +104,13 @@ where
         }
         Compression::Bzip2 => {
             let encoder = BzEncoder::new(file, BzCompression::default());
-            let (completed, encoder) =
-                write_archive(encoder, plan, total, &mut progress, cancelled)?;
+            let (completed, encoder) = write_archive(encoder, plan, total, progress, cancelled)?;
             encoder
                 .finish()
                 .context("Could not finish TAR.BZ2 archive")?;
             Ok(completed)
         }
     }
-    .and_then(|completed| {
-        fs::rename(&staging_path, &plan.output_path).with_context(|| {
-            format!(
-                "Could not move {} to {}",
-                staging_path.display(),
-                plan.output_path.display()
-            )
-        })?;
-        Ok(CreateArchiveSummary {
-            output_path: plan.output_path.clone(),
-            completed,
-        })
-    });
-
-    if result.is_err() {
-        let _ = fs::remove_file(&staging_path);
-    }
-
-    result
 }
 
 fn write_archive<W, F, C>(
@@ -247,29 +262,17 @@ where
     C: FnMut() -> bool,
 {
     match format {
-        ExtractFormat::Tar => extract_with(format, plan, Ok, progress, cancelled),
-        ExtractFormat::TarGzip => extract_with(
-            format,
-            plan,
-            |file| Ok(GzDecoder::new(file)),
-            progress,
-            cancelled,
-        ),
-        ExtractFormat::TarXz => extract_with(
-            format,
-            plan,
-            |file| Ok(XzDecoder::new(file)),
-            progress,
-            cancelled,
-        ),
-        ExtractFormat::TarBzip2 => extract_with(
-            format,
-            plan,
-            |file| Ok(BzDecoder::new(file)),
-            progress,
-            cancelled,
-        ),
-        ExtractFormat::TarZstd => extract_with(format, plan, ZstdDecoder::new, progress, cancelled),
+        ExtractFormat::Tar => extract_with(plan, Ok, progress, cancelled),
+        ExtractFormat::TarGzip => {
+            extract_with(plan, |file| Ok(GzDecoder::new(file)), progress, cancelled)
+        }
+        ExtractFormat::TarXz => {
+            extract_with(plan, |file| Ok(XzDecoder::new(file)), progress, cancelled)
+        }
+        ExtractFormat::TarBzip2 => {
+            extract_with(plan, |file| Ok(BzDecoder::new(file)), progress, cancelled)
+        }
+        ExtractFormat::TarZstd => extract_with(plan, ZstdDecoder::new, progress, cancelled),
         ExtractFormat::Zip | ExtractFormat::SevenZip | ExtractFormat::Rar => {
             unreachable!("non-TAR archives use their own extraction backends")
         }
@@ -277,7 +280,6 @@ where
 }
 
 fn extract_with<R, D, F, C>(
-    format: ExtractFormat,
     plan: &ExtractPlan,
     decoder: D,
     progress: &mut F,
@@ -285,33 +287,21 @@ fn extract_with<R, D, F, C>(
 ) -> ExtractResult<ExtractSummary>
 where
     R: io::Read,
-    D: Fn(File) -> Result<R, std::io::Error>,
+    D: FnOnce(File) -> Result<R, std::io::Error>,
     F: FnMut(ExtractProgress),
     C: FnMut() -> bool,
 {
-    let count_file = File::open(&plan.archive_path)
-        .with_context(|| format!("Could not open {}", plan.archive_path.display()))?;
-    let total = count_entries(decoder(count_file).context("Could not initialize TAR decoder")?)
-        .with_context(|| format!("Could not read {} archive", format.label()))?;
+    // The entry count is not known up front: counting the entries first would
+    // mean reading, and decompressing, the whole archive twice.
     let file = File::open(&plan.archive_path)
         .with_context(|| format!("Could not open {}", plan.archive_path.display()))?;
     extract_reader(
         plan,
         decoder(file).context("Could not initialize TAR decoder")?,
-        Some(total),
+        None,
         progress,
         cancelled,
     )
-}
-
-fn count_entries<R: io::Read>(reader: R) -> Result<usize> {
-    let mut archive = tar::Archive::new(reader);
-    let mut total = 0usize;
-    for entry in archive.entries()? {
-        entry?;
-        total += 1;
-    }
-    Ok(total)
 }
 
 fn extract_reader<R, F, C>(

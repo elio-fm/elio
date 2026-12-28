@@ -1138,3 +1138,40 @@ fn write_encrypted_seven_zip(
     }
     writer.finish().unwrap();
 }
+
+#[test]
+fn cancelled_extraction_leaves_nothing_behind() {
+    use crate::archive::creation::{CreateArchiveOptions, create_archive, plan_create_archive};
+
+    for name in ["sample.zip", "sample.7z", "sample.tar", "sample.tar.gz"] {
+        let root = temp_path("cancelled");
+        let source = root.join("source");
+        fs::create_dir_all(source.join("dir")).unwrap();
+        fs::write(source.join("dir/file.txt"), "hello").unwrap();
+        let plan = plan_create_archive(
+            &source,
+            vec![source.join("dir")],
+            name,
+            CreateArchiveOptions::default(),
+        )
+        .unwrap();
+        create_archive(&plan, |_| {}, || false).unwrap();
+        let archive_path = root.join(name);
+        fs::rename(source.join(name), &archive_path).unwrap();
+        fs::remove_dir_all(&source).unwrap();
+
+        let plan = plan_extract(&archive_path).unwrap();
+        let result = extract_archive_with_password(&plan, None, |_| {}, || true);
+
+        assert!(
+            result.is_err(),
+            "{name}: a cancelled extraction must not succeed"
+        );
+        let left = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(left, [name], "{name}: leftovers after cancelling");
+        let _ = fs::remove_dir_all(root);
+    }
+}
