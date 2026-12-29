@@ -1,7 +1,8 @@
 use super::{
     creation::{
         CreateArchivePlan, CreateArchiveProgress, CreateArchiveSummary, archive_entry_name,
-        archive_name, archived_symlink_target, count_archive_items, unique_staging_path,
+        archive_name, archived_symlink_target, count_archive_items, publish_staged_archive,
+        unique_staging_path,
     },
     extraction::{
         ArchivePassword, ExtractError, ExtractPlan, ExtractProgress, ExtractResult, ExtractSummary,
@@ -10,7 +11,7 @@ use super::{
         DeferredSymlink, checked_output_name, extract_deferred_symlinks, safe_relative_link_target,
     },
 };
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use sevenz_rust2::{
     ArchiveEntry, ArchiveReader, ArchiveWriter, EntryDecision, Error, Password,
     encoder_options::{AesEncoderOptions, Lzma2Options},
@@ -51,15 +52,9 @@ where
     }
 
     let result =
-        write_archive(&mut writer, plan, total, &mut progress, cancelled).and_then(|completed| {
+        write_archive(&mut writer, plan, total, &mut progress, &cancelled).and_then(|completed| {
             writer.finish().context("Could not finish 7z archive")?;
-            fs::rename(&staging_path, &plan.output_path).with_context(|| {
-                format!(
-                    "Could not move {} to {}",
-                    staging_path.display(),
-                    plan.output_path.display()
-                )
-            })?;
+            publish_staged_archive(&staging_path, &plan.output_path, &cancelled)?;
             Ok(CreateArchiveSummary {
                 output_path: plan.output_path.clone(),
                 completed,
@@ -124,7 +119,7 @@ where
     C: Fn() -> bool,
 {
     if (state.cancelled)() {
-        return Ok(());
+        bail!("Archive creation cancelled");
     }
     let metadata = fs::symlink_metadata(source)
         .with_context(|| format!("Could not inspect {}", source.display()))?;

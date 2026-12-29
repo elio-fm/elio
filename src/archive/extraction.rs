@@ -94,19 +94,6 @@ impl ExtractFormat {
             }
         }
     }
-
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Zip => "ZIP",
-            Self::Tar => "TAR",
-            Self::TarGzip => "TAR.GZ",
-            Self::TarXz => "TAR.XZ",
-            Self::TarBzip2 => "TAR.BZ2",
-            Self::TarZstd => "TAR.ZST",
-            Self::SevenZip => "7z",
-            Self::Rar => "RAR",
-        }
-    }
 }
 
 fn unique_destination(parent: &Path, name: &OsStr) -> PathBuf {
@@ -255,7 +242,7 @@ pub(crate) fn extract_archive_with_password<F, C>(
     plan: &ExtractPlan,
     password: Option<&ArchivePassword>,
     mut progress: F,
-    cancelled: C,
+    mut cancelled: C,
 ) -> ExtractResult<ExtractSummary>
 where
     F: FnMut(ExtractProgress),
@@ -272,20 +259,37 @@ where
     fs::create_dir(&staging_dir)
         .with_context(|| format!("Could not create {}", staging_dir.display()))?;
 
+    // The backends stop when cancelled but still return what they extracted
+    // so far. That must not be put in place, where it would look complete.
+    let mut stopped = false;
+    let backend_cancelled = || {
+        let stop = cancelled();
+        stopped |= stop;
+        stop
+    };
     let result = match extraction_plan.backend {
         ExtractBackend::Zip => {
-            super::zip::extract(&extraction_plan, password, &mut progress, cancelled)
+            super::zip::extract(&extraction_plan, password, &mut progress, backend_cancelled)
         }
         ExtractBackend::Tar(format) => {
-            super::tar::extract(format, &extraction_plan, &mut progress, cancelled)
+            super::tar::extract(format, &extraction_plan, &mut progress, backend_cancelled)
         }
         ExtractBackend::SevenZip => {
-            super::seven_zip::extract(&extraction_plan, password, &mut progress, cancelled)
+            super::seven_zip::extract(&extraction_plan, password, &mut progress, backend_cancelled)
         }
-        ExtractBackend::ExternalSevenZip => {
-            super::external_commands::extract(&extraction_plan, password, &mut progress, cancelled)
-        }
+        ExtractBackend::ExternalSevenZip => super::external_commands::extract(
+            &extraction_plan,
+            password,
+            &mut progress,
+            backend_cancelled,
+        ),
     };
+    // A cancel during the last entry is not seen by the backend: check
+    // once more before publishing.
+    if stopped || cancelled() {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(anyhow!("Extraction cancelled").into());
+    }
     let summary = match result {
         Ok(summary) => summary,
         Err(error) => {
