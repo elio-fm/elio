@@ -1,7 +1,8 @@
 use super::{
     creation::{
         CreateArchivePlan, CreateArchiveProgress, CreateArchiveSummary, archive_entry_name,
-        archive_name, archived_symlink_target, count_archive_items, unique_staging_path,
+        archive_name, archived_symlink_target, count_archive_items, publish_staged_archive,
+        unique_staging_path,
     },
     extraction::{
         ArchivePassword, ExtractError, ExtractPlan, ExtractProgress, ExtractResult, ExtractSummary,
@@ -51,15 +52,9 @@ where
     }
 
     let result =
-        write_archive(&mut writer, plan, total, &mut progress, cancelled).and_then(|completed| {
+        write_archive(&mut writer, plan, total, &mut progress, &cancelled).and_then(|completed| {
             writer.finish().context("Could not finish 7z archive")?;
-            fs::rename(&staging_path, &plan.output_path).with_context(|| {
-                format!(
-                    "Could not move {} to {}",
-                    staging_path.display(),
-                    plan.output_path.display()
-                )
-            })?;
+            publish_staged_archive(&staging_path, &plan.output_path, &cancelled)?;
             Ok(CreateArchiveSummary {
                 output_path: plan.output_path.clone(),
                 completed,

@@ -262,26 +262,31 @@ where
     // The backends stop when cancelled but still return what they extracted
     // so far. That must not be put in place, where it would look complete.
     let mut stopped = false;
-    let cancelled = || {
+    let backend_cancelled = || {
         let stop = cancelled();
         stopped |= stop;
         stop
     };
     let result = match extraction_plan.backend {
         ExtractBackend::Zip => {
-            super::zip::extract(&extraction_plan, password, &mut progress, cancelled)
+            super::zip::extract(&extraction_plan, password, &mut progress, backend_cancelled)
         }
         ExtractBackend::Tar(format) => {
-            super::tar::extract(format, &extraction_plan, &mut progress, cancelled)
+            super::tar::extract(format, &extraction_plan, &mut progress, backend_cancelled)
         }
         ExtractBackend::SevenZip => {
-            super::seven_zip::extract(&extraction_plan, password, &mut progress, cancelled)
+            super::seven_zip::extract(&extraction_plan, password, &mut progress, backend_cancelled)
         }
-        ExtractBackend::ExternalSevenZip => {
-            super::external_commands::extract(&extraction_plan, password, &mut progress, cancelled)
-        }
+        ExtractBackend::ExternalSevenZip => super::external_commands::extract(
+            &extraction_plan,
+            password,
+            &mut progress,
+            backend_cancelled,
+        ),
     };
-    if stopped {
+    // A cancel during the last entry is not seen by the backend: check
+    // once more before publishing.
+    if stopped || cancelled() {
         let _ = fs::remove_dir_all(&staging_dir);
         return Err(anyhow!("Extraction cancelled").into());
     }

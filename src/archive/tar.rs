@@ -1,7 +1,7 @@
 use super::{
     creation::{
         CreateArchivePlan, CreateArchiveProgress, CreateArchiveSummary, archive_name,
-        archived_symlink_target, count_archive_items, unique_staging_path,
+        archived_symlink_target, count_archive_items, publish_staged_archive, unique_staging_path,
     },
     extraction::{ExtractFormat, ExtractPlan, ExtractProgress, ExtractResult, ExtractSummary},
     path_safety::{
@@ -48,20 +48,15 @@ where
         .with_context(|| format!("Could not create {}", staging_path.display()))?;
     // Every error after the staging file exists, cancelling included, has to
     // reach the cleanup below.
-    let result = write_compressed_archive(file, plan, compression, total, &mut progress, cancelled)
-        .and_then(|completed| {
-            fs::rename(&staging_path, &plan.output_path).with_context(|| {
-                format!(
-                    "Could not move {} to {}",
-                    staging_path.display(),
-                    plan.output_path.display()
-                )
-            })?;
-            Ok(CreateArchiveSummary {
-                output_path: plan.output_path.clone(),
-                completed,
-            })
-        });
+    let result =
+        write_compressed_archive(file, plan, compression, total, &mut progress, &cancelled)
+            .and_then(|completed| {
+                publish_staged_archive(&staging_path, &plan.output_path, &cancelled)?;
+                Ok(CreateArchiveSummary {
+                    output_path: plan.output_path.clone(),
+                    completed,
+                })
+            });
 
     if result.is_err() {
         let _ = fs::remove_file(&staging_path);

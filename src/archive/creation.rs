@@ -388,6 +388,25 @@ fn count_path_items(path: &Path, selection: &ArchiveSelection) -> Result<usize> 
     }
 }
 
+/// Moves a finished staging archive into place, unless cancellation was
+/// requested after the last entry was written.
+pub(super) fn publish_staged_archive(
+    staging_path: &Path,
+    output_path: &Path,
+    cancelled: impl Fn() -> bool,
+) -> Result<()> {
+    if cancelled() {
+        bail!("Archive creation cancelled");
+    }
+    fs::rename(staging_path, output_path).with_context(|| {
+        format!(
+            "Could not move {} to {}",
+            staging_path.display(),
+            output_path.display()
+        )
+    })
+}
+
 pub(super) fn unique_staging_path(output_path: &Path) -> Result<PathBuf> {
     let parent = output_path
         .parent()

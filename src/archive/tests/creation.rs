@@ -671,3 +671,53 @@ fn cancelled_creation_leaves_nothing_behind_in_every_format() {
         let _ = fs::remove_dir_all(root);
     }
 }
+
+#[test]
+fn cancel_during_last_entry_is_seen_before_publishing() {
+    use std::cell::Cell;
+
+    for name in [
+        "archive.zip",
+        "archive.7z",
+        "archive.tar",
+        "archive.tar.gz",
+        "archive.tar.xz",
+        "archive.tar.bz2",
+    ] {
+        let root = temp_path("late-cancel");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("README.md"), "readme").unwrap();
+
+        let plan = plan_create_archive(
+            &root,
+            vec![root.join("README.md")],
+            name,
+            CreateArchiveOptions::default(),
+        )
+        .unwrap();
+        // The cancel request arrives only once the last entry is done, so
+        // the backend's per-entry checks never see it.
+        let cancel = Cell::new(false);
+        let result = create_archive(
+            &plan,
+            |progress| {
+                if progress.total > 0 && progress.completed == progress.total {
+                    cancel.set(true);
+                }
+            },
+            || cancel.get(),
+        );
+
+        assert!(cancel.get(), "{name}: last entry was never reported");
+        assert!(
+            result.is_err(),
+            "{name}: a cancelled creation must not succeed"
+        );
+        let left = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(left, ["README.md"], "{name}: leftovers after cancelling");
+        let _ = fs::remove_dir_all(root);
+    }
+}
