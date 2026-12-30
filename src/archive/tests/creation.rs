@@ -723,7 +723,7 @@ fn cancel_during_last_entry_is_seen_before_publishing() {
 }
 
 #[test]
-fn creation_percent_follows_file_contents_up_to_100_in_every_format() {
+fn creation_percent_follows_file_contents_up_to_99_in_every_format() {
     for name in [
         "archive.zip",
         "archive.7z",
@@ -744,15 +744,33 @@ fn creation_percent_follows_file_contents_up_to_100_in_every_format() {
             CreateArchiveOptions::default(),
         )
         .unwrap();
-        let mut percents = Vec::new();
-        create_archive(&plan, |progress| percents.push(progress.percent), || false).unwrap();
+        let mut updates = Vec::new();
+        create_archive(&plan, |progress| updates.push(progress), || false).unwrap();
 
-        let known = percents.iter().flatten().copied().collect::<Vec<_>>();
+        let known = updates
+            .iter()
+            .filter_map(|update| update.percent)
+            .collect::<Vec<_>>();
         assert!(
             known.windows(2).all(|pair| pair[0] <= pair[1]),
             "{name}: percentage went back: {known:?}"
         );
-        assert_eq!(known.last(), Some(&100), "{name}: {known:?}");
+        assert_eq!(known.last(), Some(&99), "{name}: {known:?}");
+        // The last file's bytes come with the item count that includes it.
+        let last = updates
+            .iter()
+            .rfind(|update| update.percent.is_some())
+            .unwrap();
+        assert_eq!(last.completed, last.total, "{name}");
+        if name.starts_with("archive.tar") {
+            // TAR books a file once it is written: never before its count.
+            assert!(
+                updates
+                    .iter()
+                    .all(|update| update.percent.unwrap_or(0) == 0 || update.completed >= 1),
+                "{name}: percentage ahead of the item count: {updates:?}"
+            );
+        }
         assert!(
             known.iter().any(|percent| (1..100).contains(percent)),
             "{name}: no progress inside the big file: {known:?}"
@@ -794,6 +812,6 @@ fn tar_creation_keeps_sparse_files_sparse() {
         size < 1024 * 1024,
         "sparse file was written out: {size} bytes"
     );
-    assert_eq!(percents.iter().flatten().last(), Some(&100));
+    assert_eq!(percents.iter().flatten().last(), Some(&99));
     let _ = fs::remove_dir_all(root);
 }

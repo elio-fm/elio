@@ -29,5 +29,5 @@ fn batch_percentage_weighs_archives_by_size() {
     batch.completed_archives += 1;
     assert_eq!(batch.batch_percent(0), 10);
     assert_eq!(batch.batch_percent(50), 55);
-    assert_eq!(batch.batch_percent(100), 100);
+    assert_eq!(batch.batch_percent(100), 99);
 }

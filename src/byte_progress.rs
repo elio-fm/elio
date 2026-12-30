@@ -55,19 +55,22 @@ impl<'a, U: ProgressUpdate> ByteMeter<'a, U> {
         self.entry_read.set(0);
     }
 
+    /// Books the entry without reporting: the update that follows, with
+    /// the new item count, carries the new percentage too.
     pub(crate) fn finish_entry(&self) {
         self.finished
             .set(self.finished.get().saturating_add(self.entry_size.get()));
         self.entry_size.set(0);
         self.entry_read.set(0);
-        self.report_if_changed();
     }
 
+    /// At most 99 while the work runs: buffered reads and finishing the
+    /// archive can still take time after the last byte is counted.
     pub(crate) fn percent(&self) -> Option<u8> {
         let total = u128::from(self.total.get());
         let done = u128::from(self.finished.get()) + u128::from(self.entry_read.get());
         let percent = (done * 100).checked_div(total)?;
-        Some(percent.min(100) as u8)
+        Some(percent.min(99) as u8)
     }
 
     /// Passes on an entry-level update.
@@ -140,7 +143,7 @@ mod tests {
         meter.start_entry(600);
         read_all(&meter, &[0; 600]);
         meter.finish_entry();
-        assert_eq!(seen, [Some(39), Some(40), Some(100)]);
+        assert_eq!(seen, [Some(39), Some(40), Some(99)]);
     }
 
     #[test]
@@ -157,6 +160,20 @@ mod tests {
         meter.finish_entry();
         assert_eq!(meter.percent(), Some(50));
         assert_eq!(seen, [Some(50)]);
+    }
+
+    #[test]
+    fn a_finished_entry_is_reported_with_the_next_update() {
+        let mut seen = Vec::new();
+        let mut emit = |update: Update| seen.push(update);
+        let meter = ByteMeter::new(Update(None), &mut emit);
+        meter.set_total(100);
+        meter.start_entry(50);
+        meter.finish_entry();
+        // Nothing yet: the caller reports the new item count next.
+        meter.report(Update(None));
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, Some(50));
     }
 
     #[test]

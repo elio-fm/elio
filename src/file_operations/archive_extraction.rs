@@ -60,7 +60,8 @@ impl ArchiveExtractBatchState {
             .map(|&size| u128::from(size))
             .sum();
         let done = finished * 100 + u128::from(current_size) * u128::from(percent);
-        (done.checked_div(total).unwrap_or(u128::from(percent))).min(100) as u8
+        // At most 99 until the whole batch is done.
+        (done.checked_div(total).unwrap_or(u128::from(percent))).min(99) as u8
     }
 
     pub(crate) fn finished_archives(&self) -> usize {
