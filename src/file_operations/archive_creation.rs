@@ -9,6 +9,7 @@ use std::path::PathBuf;
 pub(crate) struct ArchiveCreateProgress {
     pub(crate) completed: usize,
     pub(crate) total: usize,
+    pub(crate) percent: Option<u8>,
 }
 
 #[derive(Clone, Debug)]
@@ -139,6 +140,7 @@ impl FileOperationsState {
         self.archive_create_progress = Some(ArchiveCreateProgress {
             completed: 0,
             total: 0,
+            percent: None,
         });
         self.archive_create_source_cwd = Some(cwd.to_path_buf());
         self.archive_create_path = Some(plan.output_path);
@@ -165,10 +167,16 @@ impl FileOperationsState {
         token == self.archive_create_token
     }
 
-    pub(crate) fn update_archive_create_progress(&mut self, completed: usize, total: usize) {
+    pub(crate) fn update_archive_create_progress(
+        &mut self,
+        completed: usize,
+        total: usize,
+        percent: Option<u8>,
+    ) {
         if let Some(progress) = &mut self.archive_create_progress {
             progress.completed = completed;
             progress.total = total;
+            progress.percent = percent;
         }
     }
 
@@ -185,7 +193,11 @@ impl FileOperationsState {
 
     #[cfg(test)]
     pub(crate) fn set_archive_create_progress_for_test(&mut self, completed: usize, total: usize) {
-        self.archive_create_progress = Some(ArchiveCreateProgress { completed, total });
+        self.archive_create_progress = Some(ArchiveCreateProgress {
+            completed,
+            total,
+            percent: None,
+        });
     }
 
     pub(crate) fn open_archive_create_password_prompt(&mut self) {
@@ -239,6 +251,10 @@ impl FileOperationsState {
         self.archive_create_progress
             .as_ref()
             .map(|progress| (progress.completed, progress.total))
+    }
+
+    pub fn archive_create_percent(&self) -> Option<u8> {
+        self.archive_create_progress.as_ref()?.percent
     }
 
     pub fn archive_create_is_open(&self) -> bool {

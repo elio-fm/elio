@@ -117,6 +117,7 @@ where
     progress(ExtractProgress {
         completed: 0,
         total,
+        percent: None,
     });
     if cancelled() {
         return Ok(ExtractSummary {
@@ -137,7 +138,11 @@ where
     run_seven_zip_command(command, password.is_some(), &mut cancelled)?;
 
     let completed = entries.len();
-    progress(ExtractProgress { completed, total });
+    progress(ExtractProgress {
+        completed,
+        total,
+        percent: None,
+    });
     Ok(ExtractSummary {
         dest_path: plan.dest_dir.clone(),
         completed,

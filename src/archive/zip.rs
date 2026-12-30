@@ -1,11 +1,12 @@
 use super::{
     creation::{
-        CreateArchivePlan, CreateArchiveProgress, CreateArchiveSummary, archive_entry_name,
-        archive_name, archived_symlink_target, count_archive_items, publish_staged_archive,
-        unique_staging_path,
+        CreateArchivePlan, CreateArchiveProgress, CreateArchiveSummary, CreateMeter,
+        archive_entry_name, archive_name, archived_symlink_target, count_archive_items,
+        publish_staged_archive, unique_staging_path,
     },
     extraction::{
-        ArchivePassword, ExtractError, ExtractPlan, ExtractProgress, ExtractResult, ExtractSummary,
+        ArchivePassword, ExtractError, ExtractMeter, ExtractPlan, ExtractProgress, ExtractResult,
+        ExtractSummary,
     },
     path_safety::{
         DeferredSymlink, checked_output_path, extract_deferred_symlinks, safe_relative_link_target,
@@ -21,6 +22,7 @@ use zip::{AesMode, CompressionMethod, ZipWriter, result::ZipError, write::FileOp
 
 pub(super) fn create<F, C>(
     plan: &CreateArchivePlan,
+    meter: &CreateMeter<'_>,
     mut progress: F,
     cancelled: C,
 ) -> Result<CreateArchiveSummary>
@@ -28,10 +30,11 @@ where
     F: FnMut(CreateArchiveProgress),
     C: Fn() -> bool,
 {
-    let total = count_archive_items(plan)?;
+    let total = count_archive_items(plan, meter)?;
     progress(CreateArchiveProgress {
         completed: 0,
         total,
+        percent: None,
     });
 
     let staging_path = unique_staging_path(&plan.output_path)?;
@@ -45,7 +48,7 @@ where
     };
 
     let result =
-        write_archive(file, plan, total, &mut progress, &cancelled).and_then(|completed| {
+        write_archive(file, plan, total, meter, &mut progress, &cancelled).and_then(|completed| {
             publish_staged_archive(&staging_path, &plan.output_path, &cancelled)?;
             Ok(CreateArchiveSummary {
                 output_path: plan.output_path.clone(),
@@ -64,6 +67,7 @@ fn write_archive<F, C>(
     file: File,
     plan: &CreateArchivePlan,
     total: usize,
+    meter: &CreateMeter<'_>,
     progress: &mut F,
     cancelled: C,
 ) -> Result<usize>
@@ -77,6 +81,7 @@ where
         selection: &plan.options.selection,
         total,
         password: plan.options.encryption.password(),
+        meter,
     };
     for source in &plan.sources {
         let root_name = archive_name(source);
@@ -100,10 +105,11 @@ where
 }
 
 #[derive(Clone, Copy)]
-struct CreateSettings<'a> {
+struct CreateSettings<'a, 'm> {
     selection: &'a super::ArchiveSelection,
     total: usize,
     password: Option<&'a ArchivePassword>,
+    meter: &'a CreateMeter<'m>,
 }
 
 #[derive(Clone, Copy)]
@@ -118,7 +124,7 @@ fn add_path<F, C>(
     writer: &mut ZipWriter<File>,
     paths: EntryPaths<'_>,
     completed: &mut usize,
-    settings: CreateSettings<'_>,
+    settings: CreateSettings<'_, '_>,
     progress: &mut F,
     cancelled: &C,
 ) -> Result<()>
@@ -142,6 +148,7 @@ where
         progress(CreateArchiveProgress {
             completed: *completed,
             total: settings.total,
+            percent: None,
         });
         for child in settings.selection.children(paths.source)? {
             let child_path = child.path();
@@ -169,12 +176,13 @@ where
             paths.source,
             paths.archive_path,
             &metadata,
-            settings.password,
+            settings,
         )?;
         *completed += 1;
         progress(CreateArchiveProgress {
             completed: *completed,
             total: settings.total,
+            percent: None,
         });
         return Ok(());
     }
@@ -192,15 +200,17 @@ fn add_file(
     source: &Path,
     archive_path: &Path,
     metadata: &fs::Metadata,
-    password: Option<&ArchivePassword>,
+    settings: CreateSettings<'_, '_>,
 ) -> Result<()> {
     let name = archive_entry_name(archive_path, false)?;
     writer
-        .start_file(name, file_options(metadata, password))
+        .start_file(name, file_options(metadata, settings.password))
         .context("Could not write ZIP entry")?;
-    let mut input =
+    let input =
         File::open(source).with_context(|| format!("Could not open {}", source.display()))?;
-    io::copy(&mut input, writer).context("Could not write ZIP entry")?;
+    settings.meter.start_entry(metadata.len());
+    io::copy(&mut settings.meter.wrap(input), writer).context("Could not write ZIP entry")?;
+    settings.meter.finish_entry();
     Ok(())
 }
 
@@ -221,7 +231,7 @@ fn add_symlink<F>(
     writer: &mut ZipWriter<File>,
     paths: EntryPaths<'_>,
     completed: &mut usize,
-    settings: CreateSettings<'_>,
+    settings: CreateSettings<'_, '_>,
     progress: &mut F,
 ) -> Result<()>
 where
@@ -249,6 +259,7 @@ where
     progress(CreateArchiveProgress {
         completed: *completed,
         total: settings.total,
+        percent: None,
     });
     Ok(())
 }
@@ -300,6 +311,7 @@ pub(super) fn preflight(
 pub(super) fn extract<F, C>(
     plan: &ExtractPlan,
     password: Option<&ArchivePassword>,
+    meter: &ExtractMeter<'_>,
     progress: &mut F,
     mut cancelled: C,
 ) -> ExtractResult<ExtractSummary>
@@ -314,9 +326,16 @@ where
     let mut completed = 0usize;
     let mut skipped_links = 0usize;
     let mut symlinks = Vec::new();
+    // The uncompressed sizes from the central directory: entries are counted
+    // as they are decompressed, so seeking in the archive file cannot count
+    // anything twice. Unknown when an entry was written as a stream.
+    if let Some(bytes) = archive.decompressed_size() {
+        meter.set_total(u64::try_from(bytes).unwrap_or(u64::MAX));
+    }
     progress(ExtractProgress {
         completed,
         total: Some(total),
+        percent: None,
     });
 
     for index in 0..total {
@@ -325,6 +344,7 @@ where
         }
         let mut entry = entry_by_index(&mut archive, index, password)?;
         let encrypted = entry.encrypted();
+        meter.start_entry(entry.size());
         let name = entry
             .name()
             .context("Could not decode ZIP entry name")?
@@ -360,7 +380,7 @@ where
             }
             let mut out = File::create(&out_path)
                 .with_context(|| format!("Could not create {}", out_path.display()))?;
-            if let Err(error) = io::copy(&mut entry, &mut out) {
+            if let Err(error) = io::copy(&mut meter.wrap(&mut entry), &mut out) {
                 if password.is_some() && encrypted && is_bad_password_io(&error) {
                     return Err(ExtractError::BadPassword);
                 }
@@ -374,10 +394,12 @@ where
                 let _ = fs::set_permissions(&out_path, fs::Permissions::from_mode(safe_mode));
             }
         }
+        meter.finish_entry();
         completed += 1;
         progress(ExtractProgress {
             completed,
             total: Some(total),
+            percent: None,
         });
     }
     skipped_links += extract_deferred_symlinks(&plan.dest_dir, symlinks)?;

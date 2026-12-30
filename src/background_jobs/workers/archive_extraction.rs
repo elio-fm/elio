@@ -136,18 +136,25 @@ fn run_extract(
         }
 
         let password = first_password.take();
+        let archive_size = std::fs::metadata(&archive_path).map_or(0, |metadata| metadata.len());
         let result = crate::archive::plan_extract(&archive_path)
             .map_err(ExtractError::from)
             .and_then(|plan| {
                 crate::archive::extract_archive_with_password(
                     &plan,
                     password.as_ref(),
-                    |_progress| {
+                    |progress| {
+                        let percent = progress.percent.map(|percent| {
+                            request
+                                .batch
+                                .batch_percent(&request.archives, archive_size, percent)
+                        });
                         let _ = send_extract_progress(
                             result_tx,
                             request.token,
                             request.batch.finished_archives(),
                             Some(request.batch.total_archives),
+                            percent,
                             &mut last_progress_at,
                         );
                     },
@@ -190,6 +197,7 @@ fn run_extract(
                     ));
                 }
                 request.batch.completed_archives += 1;
+                request.batch.add_finished_archive(&archive_path);
                 request.batch.dest_paths.push(summary.dest_path);
                 request.archives.remove(0);
             }
@@ -201,6 +209,7 @@ fn run_extract(
                         token: request.token,
                         completed: request.batch.finished_archives(),
                         total: Some(request.batch.total_archives),
+                        percent: None,
                         done: true,
                         dest_path: None,
                         status: None,
@@ -218,6 +227,7 @@ fn run_extract(
                         token: request.token,
                         completed: request.batch.finished_archives(),
                         total: Some(request.batch.total_archives),
+                        percent: None,
                         done: true,
                         dest_path: None,
                         status: None,
@@ -236,6 +246,7 @@ fn run_extract(
                     single_error_status = Some(format!("Cannot extract \"{name}\" — {error}"));
                 }
                 request.batch.failed_archives += 1;
+                request.batch.add_finished_archive(&archive_path);
                 request.archives.remove(0);
             }
         }
@@ -245,6 +256,7 @@ fn run_extract(
             request.token,
             request.batch.finished_archives(),
             Some(request.batch.total_archives),
+            None,
             &mut last_progress_at,
         );
     }
@@ -271,6 +283,7 @@ fn run_extract(
             token: request.token,
             completed: request.batch.finished_archives(),
             total: Some(request.batch.total_archives),
+            percent: None,
             done: true,
             dest_path,
             status,
@@ -285,6 +298,7 @@ fn send_extract_progress(
     token: u64,
     completed: usize,
     total: Option<usize>,
+    percent: Option<u8>,
     last_progress_at: &mut Option<Instant>,
 ) -> bool {
     let now = Instant::now();
@@ -297,6 +311,7 @@ fn send_extract_progress(
             token,
             completed,
             total,
+            percent,
             done: false,
             dest_path: None,
             status: None,

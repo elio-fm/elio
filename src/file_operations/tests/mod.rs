@@ -1,3 +1,4 @@
+mod archive_extraction;
 mod bulk_rename;
 mod clipboard_test_support;
 mod copy_move;
