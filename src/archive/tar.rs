@@ -224,15 +224,14 @@ where
         return Ok(());
     }
     if metadata.is_file() {
-        let file =
+        let mut file =
             File::open(source).with_context(|| format!("Could not open {}", source.display()))?;
-        // The same header `append_file` would write, but the content goes
-        // through the meter.
-        let mut header = tar::Header::new_gnu();
-        header.set_metadata(&metadata);
+        // `append_file` keeps the tar crate's sparse-file handling, so the
+        // content is not metered while it is written: the file's size is
+        // booked once it is in the archive.
         state.meter.start_entry(metadata.len());
         builder
-            .append_data(&mut header, archive_path, state.meter.wrap(file))
+            .append_file(archive_path, &mut file)
             .context("Could not write TAR entry")?;
         state.meter.finish_entry();
         state.completed += 1;
@@ -319,7 +318,7 @@ fn extract_with<'m, 'a, R, D, F, C>(
     meter: &'m ExtractMeter<'a>,
     decoder: D,
     progress: &mut F,
-    cancelled: C,
+    mut cancelled: C,
 ) -> ExtractResult<ExtractSummary>
 where
     R: io::Read,
@@ -339,17 +338,22 @@ where
         .len();
     meter.set_total(size);
     meter.start_entry(size);
-    extract_reader(
+    let mut stopped = false;
+    let result = extract_reader(
         plan,
         decoder(meter.wrap(file)).context("Could not initialize TAR decoder")?,
         None,
         progress,
-        cancelled,
-    )
-    .inspect(|_| {
+        || {
+            stopped = cancelled();
+            stopped
+        },
+    );
+    if result.is_ok() && !stopped {
         // The end-of-archive blocks are never read: book the whole file.
         meter.finish_entry();
-    })
+    }
+    result
 }
 
 fn extract_reader<R, F, C>(

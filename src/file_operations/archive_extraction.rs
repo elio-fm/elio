@@ -24,47 +24,42 @@ pub(crate) struct ArchiveExtractBatchState {
     pub(crate) skipped_archives: usize,
     pub(crate) skipped_non_archives: usize,
     pub(crate) dest_paths: Vec<PathBuf>,
-    /// Size of the archive files already finished (extracted, failed or
-    /// skipped), so the batch percentage weighs each archive by its size.
-    pub(crate) finished_bytes: u64,
+    /// File size of each archive of the batch, in order, read once when the
+    /// batch starts, so the batch percentage weighs each archive by its size.
+    pub(crate) archive_sizes: Vec<u64>,
 }
 
 impl ArchiveExtractBatchState {
-    pub(crate) fn new(total_archives: usize, skipped_non_archives: usize) -> Self {
+    pub(crate) fn new(archives: &[PathBuf], skipped_non_archives: usize) -> Self {
         Self {
-            total_archives,
+            total_archives: archives.len(),
             completed_archives: 0,
             failed_archives: 0,
             skipped_archives: 0,
             skipped_non_archives,
             dest_paths: Vec::new(),
-            finished_bytes: 0,
+            archive_sizes: archives.iter().map(|path| archive_size(path)).collect(),
         }
     }
 
-    /// Books a finished archive's size towards the batch percentage.
-    pub(crate) fn add_finished_archive(&mut self, archive_path: &Path) {
-        self.finished_bytes = self
-            .finished_bytes
-            .saturating_add(archive_size(archive_path));
-    }
-
-    /// Batch percentage while `current` (an archive of `current_size` bytes,
-    /// still among `remaining`) is `percent` done. Each archive weighs as
-    /// much as its file size, so small archives do not skew the total.
-    pub(crate) fn batch_percent(
-        &self,
-        remaining: &[PathBuf],
-        current_size: u64,
-        percent: u8,
-    ) -> u8 {
-        let remaining_bytes = remaining
+    /// Batch percentage while the current archive (the first one not
+    /// finished yet) is `percent` done. Each archive weighs as much as its
+    /// file size, so small archives do not skew the total.
+    pub(crate) fn batch_percent(&self, percent: u8) -> u8 {
+        let current = self.finished_archives();
+        let finished: u128 = self
+            .archive_sizes
             .iter()
-            .map(|path| archive_size(path))
-            .fold(0u64, u64::saturating_add);
-        let total = u128::from(self.finished_bytes) + u128::from(remaining_bytes);
-        let done =
-            u128::from(self.finished_bytes) * 100 + u128::from(current_size) * u128::from(percent);
+            .take(current)
+            .map(|&size| u128::from(size))
+            .sum();
+        let current_size = self.archive_sizes.get(current).copied().unwrap_or(0);
+        let total: u128 = self
+            .archive_sizes
+            .iter()
+            .map(|&size| u128::from(size))
+            .sum();
+        let done = finished * 100 + u128::from(current_size) * u128::from(percent);
         (done.checked_div(total).unwrap_or(u128::from(percent))).min(100) as u8
     }
 
@@ -211,7 +206,7 @@ impl FileOperationsState {
             }
             return ArchiveExtractPreparation::Ready(ArchiveExtractRequest {
                 token: 0,
-                batch: ArchiveExtractBatchState::new(archives.len(), skipped_non_archives),
+                batch: ArchiveExtractBatchState::new(&archives, skipped_non_archives),
                 archives,
                 password: None,
             });
@@ -226,11 +221,12 @@ impl FileOperationsState {
         if let Err(error) = crate::archive::plan_extract(&archive_path) {
             return ArchiveExtractPreparation::Rejected(error.to_string());
         }
+        let archives = vec![archive_path];
         ArchiveExtractPreparation::Ready(ArchiveExtractRequest {
             token: 0,
-            archives: vec![archive_path],
+            batch: ArchiveExtractBatchState::new(&archives, 0),
+            archives,
             password: None,
-            batch: ArchiveExtractBatchState::new(1, 0),
         })
     }
 
@@ -362,8 +358,7 @@ impl FileOperationsState {
             return ArchivePasswordCancellation::None;
         };
         if !request.archives.is_empty() {
-            let skipped = request.archives.remove(0);
-            request.batch.add_finished_archive(&skipped);
+            request.archives.remove(0);
             request.batch.skipped_archives += 1;
         }
         request.password = None;

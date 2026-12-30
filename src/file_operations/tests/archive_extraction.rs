@@ -1,7 +1,6 @@
 use crate::file_operations::ArchiveExtractBatchState;
 use std::{
     fs,
-    path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -20,17 +19,15 @@ fn batch_percentage_weighs_archives_by_size() {
     fs::write(&small, vec![0; 100]).unwrap();
     fs::write(&big, vec![0; 900]).unwrap();
 
-    let mut batch = ArchiveExtractBatchState::new(2, 0);
-    let remaining: Vec<PathBuf> = vec![small.clone(), big.clone()];
+    let mut batch = ArchiveExtractBatchState::new(&[small, big], 0);
+    // Removing an archive later must not change the weights: the sizes are
+    // read once, when the batch starts.
+    let _ = fs::remove_dir_all(&root);
     // Half of the small archive is 5% of the batch, not 25%.
-    assert_eq!(batch.batch_percent(&remaining, 100, 50), 5);
+    assert_eq!(batch.batch_percent(50), 5);
 
-    batch.add_finished_archive(&small);
     batch.completed_archives += 1;
-    let remaining = vec![big];
-    assert_eq!(batch.batch_percent(&remaining, 900, 0), 10);
-    assert_eq!(batch.batch_percent(&remaining, 900, 50), 55);
-    assert_eq!(batch.batch_percent(&remaining, 900, 100), 100);
-
-    let _ = fs::remove_dir_all(root);
+    assert_eq!(batch.batch_percent(0), 10);
+    assert_eq!(batch.batch_percent(50), 55);
+    assert_eq!(batch.batch_percent(100), 100);
 }

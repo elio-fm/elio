@@ -760,3 +760,40 @@ fn creation_percent_follows_file_contents_up_to_100_in_every_format() {
         let _ = fs::remove_dir_all(root);
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn tar_creation_keeps_sparse_files_sparse() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = temp_path("sparse");
+    fs::create_dir_all(&root).unwrap();
+    let sparse = root.join("sparse.bin");
+    File::create(&sparse)
+        .unwrap()
+        .set_len(32 * 1024 * 1024)
+        .unwrap();
+    // Not every file system keeps holes: nothing to check there.
+    if fs::metadata(&sparse).unwrap().blocks() * 512 >= 1024 * 1024 {
+        let _ = fs::remove_dir_all(root);
+        return;
+    }
+
+    let plan = plan_create_archive(
+        &root,
+        vec![sparse],
+        "archive.tar",
+        CreateArchiveOptions::default(),
+    )
+    .unwrap();
+    let mut percents = Vec::new();
+    create_archive(&plan, |progress| percents.push(progress.percent), || false).unwrap();
+
+    let size = fs::metadata(root.join("archive.tar")).unwrap().len();
+    assert!(
+        size < 1024 * 1024,
+        "sparse file was written out: {size} bytes"
+    );
+    assert_eq!(percents.iter().flatten().last(), Some(&100));
+    let _ = fs::remove_dir_all(root);
+}

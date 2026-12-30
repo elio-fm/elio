@@ -789,7 +789,10 @@ fn pasted_text_updates_archive_password_and_flattens_newlines() {
             token: 0,
             archives: vec![root.join("archive.zip")],
             password: None,
-            batch: crate::file_operations::ArchiveExtractBatchState::new(1, 0),
+            batch: crate::file_operations::ArchiveExtractBatchState::new(
+                &[root.join("archive.zip")],
+                0,
+            ),
         },
         None,
     );

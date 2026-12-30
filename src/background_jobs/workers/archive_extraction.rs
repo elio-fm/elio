@@ -136,7 +136,6 @@ fn run_extract(
         }
 
         let password = first_password.take();
-        let archive_size = std::fs::metadata(&archive_path).map_or(0, |metadata| metadata.len());
         let result = crate::archive::plan_extract(&archive_path)
             .map_err(ExtractError::from)
             .and_then(|plan| {
@@ -144,11 +143,9 @@ fn run_extract(
                     &plan,
                     password.as_ref(),
                     |progress| {
-                        let percent = progress.percent.map(|percent| {
-                            request
-                                .batch
-                                .batch_percent(&request.archives, archive_size, percent)
-                        });
+                        let percent = progress
+                            .percent
+                            .map(|percent| request.batch.batch_percent(percent));
                         let _ = send_extract_progress(
                             result_tx,
                             request.token,
@@ -197,7 +194,6 @@ fn run_extract(
                     ));
                 }
                 request.batch.completed_archives += 1;
-                request.batch.add_finished_archive(&archive_path);
                 request.batch.dest_paths.push(summary.dest_path);
                 request.archives.remove(0);
             }
@@ -246,7 +242,6 @@ fn run_extract(
                     single_error_status = Some(format!("Cannot extract \"{name}\" — {error}"));
                 }
                 request.batch.failed_archives += 1;
-                request.batch.add_finished_archive(&archive_path);
                 request.archives.remove(0);
             }
         }
