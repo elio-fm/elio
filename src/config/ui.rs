@@ -185,6 +185,7 @@ pub(crate) struct UiConfig {
     pub narrow_metadata: Option<MetadataFields>,
     pub statusbar_metadata: StatusbarFields,
     pub start_in_grid: bool,
+    pub show_preview: bool,
 }
 
 impl Default for UiConfig {
@@ -201,6 +202,7 @@ impl Default for UiConfig {
             narrow_metadata: None,
             statusbar_metadata: StatusbarFields::default(),
             start_in_grid: false,
+            show_preview: true,
         }
     }
 }
@@ -218,6 +220,7 @@ pub(super) struct UiConfigOverride {
     narrow_metadata: Option<MetadataFields>,
     statusbar_metadata: Option<StatusbarFields>,
     start_in_grid: Option<bool>,
+    show_preview: Option<bool>,
 }
 
 impl UiConfig {
@@ -254,6 +257,9 @@ impl UiConfig {
         }
         if let Some(start_in_grid) = overrides.start_in_grid {
             self.start_in_grid = start_in_grid;
+        }
+        if let Some(show_preview) = overrides.show_preview {
+            self.show_preview = show_preview;
         }
     }
 
