@@ -581,3 +581,25 @@ fn custom_chip_style_falls_back_to_theme_colors() {
     assert_eq!(text_only.bg, Some(palette.progress_bar));
     assert_eq!(text_only.fg, Some(Color::Rgb(0x10, 0x10, 0x20)));
 }
+
+#[test]
+fn archive_creation_chip_shows_the_byte_percentage_when_known() {
+    let root = temp_path("archive-percent");
+    fs::create_dir_all(&root).unwrap();
+    let mut app = App::new_at(root.clone()).unwrap();
+    app.file_operations
+        .set_archive_create_progress_for_test(3, 10);
+    let rendered = row_text(&render_footer(&app, 100), 0);
+    assert!(rendered.contains(" Creating archive 3/10 "), "{rendered:?}");
+    assert!(!rendered.contains('%'), "{rendered:?}");
+
+    app.file_operations
+        .update_archive_create_progress(3, 10, Some(42));
+    let rendered = row_text(&render_footer(&app, 100), 0);
+    assert!(
+        rendered.contains(" Creating archive 3/10 - 42% "),
+        "{rendered:?}"
+    );
+    drop(app);
+    fs::remove_dir_all(root).unwrap();
+}

@@ -721,3 +721,97 @@ fn cancel_during_last_entry_is_seen_before_publishing() {
         let _ = fs::remove_dir_all(root);
     }
 }
+
+#[test]
+fn creation_percent_follows_file_contents_up_to_99_in_every_format() {
+    for name in [
+        "archive.zip",
+        "archive.7z",
+        "archive.tar",
+        "archive.tar.gz",
+        "archive.tar.xz",
+        "archive.tar.bz2",
+    ] {
+        let root = temp_path("percent");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/small.txt"), vec![b'a'; 1_000]).unwrap();
+        fs::write(root.join("big.bin"), vec![b'b'; 300_000]).unwrap();
+
+        let plan = plan_create_archive(
+            &root,
+            vec![root.join("big.bin"), root.join("src")],
+            name,
+            CreateArchiveOptions::default(),
+        )
+        .unwrap();
+        let mut updates = Vec::new();
+        create_archive(&plan, |progress| updates.push(progress), || false).unwrap();
+
+        let known = updates
+            .iter()
+            .filter_map(|update| update.percent)
+            .collect::<Vec<_>>();
+        assert!(
+            known.windows(2).all(|pair| pair[0] <= pair[1]),
+            "{name}: percentage went back: {known:?}"
+        );
+        assert_eq!(known.last(), Some(&99), "{name}: {known:?}");
+        // The last file's bytes come with the item count that includes it.
+        let last = updates
+            .iter()
+            .rfind(|update| update.percent.is_some())
+            .unwrap();
+        assert_eq!(last.completed, last.total, "{name}");
+        if name.starts_with("archive.tar") {
+            // TAR books a file once it is written: never before its count.
+            assert!(
+                updates
+                    .iter()
+                    .all(|update| update.percent.unwrap_or(0) == 0 || update.completed >= 1),
+                "{name}: percentage ahead of the item count: {updates:?}"
+            );
+        }
+        assert!(
+            known.iter().any(|percent| (1..100).contains(percent)),
+            "{name}: no progress inside the big file: {known:?}"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn tar_creation_keeps_sparse_files_sparse() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = temp_path("sparse");
+    fs::create_dir_all(&root).unwrap();
+    let sparse = root.join("sparse.bin");
+    File::create(&sparse)
+        .unwrap()
+        .set_len(32 * 1024 * 1024)
+        .unwrap();
+    // Not every file system keeps holes: nothing to check there.
+    if fs::metadata(&sparse).unwrap().blocks() * 512 >= 1024 * 1024 {
+        let _ = fs::remove_dir_all(root);
+        return;
+    }
+
+    let plan = plan_create_archive(
+        &root,
+        vec![sparse],
+        "archive.tar",
+        CreateArchiveOptions::default(),
+    )
+    .unwrap();
+    let mut percents = Vec::new();
+    create_archive(&plan, |progress| percents.push(progress.percent), || false).unwrap();
+
+    let size = fs::metadata(root.join("archive.tar")).unwrap().len();
+    assert!(
+        size < 1024 * 1024,
+        "sparse file was written out: {size} bytes"
+    );
+    assert_eq!(percents.iter().flatten().last(), Some(&99));
+    let _ = fs::remove_dir_all(root);
+}

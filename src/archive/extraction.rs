@@ -1,3 +1,4 @@
+use crate::byte_progress::{ByteMeter, ProgressUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use sevenz_rust2::Password as SevenZipPassword;
 use std::{
@@ -139,7 +140,18 @@ pub(crate) struct ExtractPlan {
 pub(crate) struct ExtractProgress {
     pub(crate) completed: usize,
     pub(crate) total: Option<usize>,
+    /// Share of this archive extracted so far, filled in by the meter.
+    /// `None` when it cannot be known, e.g. with the external `7z` tool.
+    pub(crate) percent: Option<u8>,
 }
+
+impl ProgressUpdate for ExtractProgress {
+    fn with_percent(self, percent: Option<u8>) -> Self {
+        Self { percent, ..self }
+    }
+}
+
+pub(super) type ExtractMeter<'a> = ByteMeter<'a, ExtractProgress>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ExtractSummary {
@@ -261,6 +273,13 @@ where
 
     // The backends stop when cancelled but still return what they extracted
     // so far. That must not be put in place, where it would look complete.
+    let initial = ExtractProgress {
+        completed: 0,
+        total: None,
+        percent: None,
+    };
+    let meter = ExtractMeter::new(initial, &mut progress);
+    let mut progress = |update| meter.report(update);
     let mut stopped = false;
     let backend_cancelled = || {
         let stop = cancelled();
@@ -268,15 +287,27 @@ where
         stop
     };
     let result = match extraction_plan.backend {
-        ExtractBackend::Zip => {
-            super::zip::extract(&extraction_plan, password, &mut progress, backend_cancelled)
-        }
-        ExtractBackend::Tar(format) => {
-            super::tar::extract(format, &extraction_plan, &mut progress, backend_cancelled)
-        }
-        ExtractBackend::SevenZip => {
-            super::seven_zip::extract(&extraction_plan, password, &mut progress, backend_cancelled)
-        }
+        ExtractBackend::Zip => super::zip::extract(
+            &extraction_plan,
+            password,
+            &meter,
+            &mut progress,
+            backend_cancelled,
+        ),
+        ExtractBackend::Tar(format) => super::tar::extract(
+            format,
+            &extraction_plan,
+            &meter,
+            &mut progress,
+            backend_cancelled,
+        ),
+        ExtractBackend::SevenZip => super::seven_zip::extract(
+            &extraction_plan,
+            password,
+            &meter,
+            &mut progress,
+            backend_cancelled,
+        ),
         ExtractBackend::ExternalSevenZip => super::external_commands::extract(
             &extraction_plan,
             password,

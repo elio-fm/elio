@@ -1225,3 +1225,105 @@ fn cancel_during_last_entry_is_seen_before_publishing() {
         let _ = fs::remove_dir_all(root);
     }
 }
+
+#[test]
+fn extraction_percent_rises_to_100_without_double_counting() {
+    use crate::archive::creation::{CreateArchiveOptions, create_archive, plan_create_archive};
+
+    for name in ["sample.zip", "sample.7z", "sample.tar", "sample.tar.gz"] {
+        let root = temp_path("percent");
+        let source = root.join("source");
+        fs::create_dir_all(source.join("dir")).unwrap();
+        fs::write(source.join("dir/small.txt"), vec![b'a'; 1_000]).unwrap();
+        // Not compressible, so the compressed TAR.GZ grows with it too.
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let noise = (0..300_000)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 32) as u8
+            })
+            .collect::<Vec<_>>();
+        fs::write(source.join("dir/big.bin"), noise).unwrap();
+        let plan = plan_create_archive(
+            &source,
+            vec![source.join("dir")],
+            name,
+            CreateArchiveOptions::default(),
+        )
+        .unwrap();
+        create_archive(&plan, |_| {}, || false).unwrap();
+        let archive_path = root.join(name);
+        fs::rename(source.join(name), &archive_path).unwrap();
+        fs::remove_dir_all(&source).unwrap();
+
+        let plan = plan_extract(&archive_path).unwrap();
+        let mut percents = Vec::new();
+        extract_archive_with_password(
+            &plan,
+            None,
+            |progress| percents.push(progress.percent),
+            || false,
+        )
+        .unwrap();
+
+        let known = percents.iter().flatten().copied().collect::<Vec<_>>();
+        assert!(
+            known.windows(2).all(|pair| pair[0] <= pair[1]),
+            "{name}: percentage went back: {known:?}"
+        );
+        // Capped at 99 while running; TAR never reads its trailing blocks.
+        assert!(
+            known
+                .last()
+                .is_some_and(|percent| (90..=99).contains(percent)),
+            "{name}: {known:?}"
+        );
+        assert!(
+            known.iter().any(|percent| (1..100).contains(percent)),
+            "{name}: no progress inside the big file: {known:?}"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+}
+
+#[test]
+fn cancelled_tar_extraction_does_not_report_100_percent() {
+    use crate::archive::creation::{CreateArchiveOptions, create_archive, plan_create_archive};
+
+    let root = temp_path("percent-cancel");
+    let source = root.join("source");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("a.txt"), vec![b'a'; 1_000]).unwrap();
+    fs::write(source.join("b.bin"), vec![b'b'; 300_000]).unwrap();
+    let plan = plan_create_archive(
+        &source,
+        vec![source.join("a.txt"), source.join("b.bin")],
+        "sample.tar",
+        CreateArchiveOptions::default(),
+    )
+    .unwrap();
+    create_archive(&plan, |_| {}, || false).unwrap();
+    let archive_path = root.join("sample.tar");
+    fs::rename(source.join("sample.tar"), &archive_path).unwrap();
+    fs::remove_dir_all(&source).unwrap();
+
+    let plan = plan_extract(&archive_path).unwrap();
+    let mut percents = Vec::new();
+    let mut checks = 0;
+    // Cancel after the first entry.
+    let _ = extract_archive_with_password(
+        &plan,
+        None,
+        |progress| percents.push(progress.percent),
+        || {
+            checks += 1;
+            checks > 1
+        },
+    );
+
+    let last = percents.iter().flatten().last().copied();
+    assert!(last.is_some_and(|percent| percent < 100), "{percents:?}");
+    let _ = fs::remove_dir_all(root);
+}

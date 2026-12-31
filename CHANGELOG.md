@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added the option to choose which items to include when creating an archive (`C`). Use `Tab` to switch between name and contents, `nav_right`/`nav_left` to expand or collapse folders, and the existing `toggle_selection`, `select_all`, and `clear_selection` actions.
 - Added a files/folders switch to the create prompt: `Tab` makes new lines folders without a trailing `/`, and the title and line icons show which mode is active. A leading or trailing `/` still makes a folder in files mode. Added the `create_folder` key action (unbound by default), which opens the prompt in folders mode.
 - Added the `select_pattern` key action (`Alt+S` by default): it opens a prompt that lists the matching items in a scrollable list while you type, and `Enter` adds every shown item whose name matches to the selection. `*` matches any number of characters and `?` exactly one, and case is ignored. Without wildcards, the pattern matches any part of the name, like the directory filter.
+- Added a byte percentage to the archive creation and extraction chips in the status bar, for example `Creating archive 12/40 - 18%` or `Extracting 1/3 - 52%`, with the built-in formats (ZIP, 7z, TAR, TAR.GZ, TAR.XZ, TAR.BZ2, TAR.ZST). When several archives are extracted at once, each counts by its file size.
 
 ### Fixed
 

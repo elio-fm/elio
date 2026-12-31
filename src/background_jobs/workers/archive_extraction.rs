@@ -142,12 +142,16 @@ fn run_extract(
                 crate::archive::extract_archive_with_password(
                     &plan,
                     password.as_ref(),
-                    |_progress| {
+                    |progress| {
+                        let percent = progress
+                            .percent
+                            .map(|percent| request.batch.batch_percent(percent));
                         let _ = send_extract_progress(
                             result_tx,
                             request.token,
                             request.batch.finished_archives(),
                             Some(request.batch.total_archives),
+                            percent,
                             &mut last_progress_at,
                         );
                     },
@@ -201,6 +205,7 @@ fn run_extract(
                         token: request.token,
                         completed: request.batch.finished_archives(),
                         total: Some(request.batch.total_archives),
+                        percent: None,
                         done: true,
                         dest_path: None,
                         status: None,
@@ -218,6 +223,7 @@ fn run_extract(
                         token: request.token,
                         completed: request.batch.finished_archives(),
                         total: Some(request.batch.total_archives),
+                        percent: None,
                         done: true,
                         dest_path: None,
                         status: None,
@@ -245,6 +251,7 @@ fn run_extract(
             request.token,
             request.batch.finished_archives(),
             Some(request.batch.total_archives),
+            None,
             &mut last_progress_at,
         );
     }
@@ -271,6 +278,7 @@ fn run_extract(
             token: request.token,
             completed: request.batch.finished_archives(),
             total: Some(request.batch.total_archives),
+            percent: None,
             done: true,
             dest_path,
             status,
@@ -285,6 +293,7 @@ fn send_extract_progress(
     token: u64,
     completed: usize,
     total: Option<usize>,
+    percent: Option<u8>,
     last_progress_at: &mut Option<Instant>,
 ) -> bool {
     let now = Instant::now();
@@ -297,6 +306,7 @@ fn send_extract_progress(
             token,
             completed,
             total,
+            percent,
             done: false,
             dest_path: None,
             status: None,

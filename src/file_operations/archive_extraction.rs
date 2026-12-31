@@ -1,11 +1,19 @@
 use super::FileOperationsState;
 use crate::archive::{ArchiveEncryption, ArchivePassword};
-use std::{fmt, path::PathBuf};
+use std::{
+    fmt, fs,
+    path::{Path, PathBuf},
+};
+
+fn archive_size(path: &Path) -> u64 {
+    fs::metadata(path).map_or(0, |metadata| metadata.len())
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct ArchiveExtractProgress {
     pub(crate) completed: usize,
     pub(crate) total: Option<usize>,
+    pub(crate) percent: Option<u8>,
 }
 
 #[derive(Clone, Debug)]
@@ -16,18 +24,44 @@ pub(crate) struct ArchiveExtractBatchState {
     pub(crate) skipped_archives: usize,
     pub(crate) skipped_non_archives: usize,
     pub(crate) dest_paths: Vec<PathBuf>,
+    /// File size of each archive of the batch, in order, read once when the
+    /// batch starts, so the batch percentage weighs each archive by its size.
+    pub(crate) archive_sizes: Vec<u64>,
 }
 
 impl ArchiveExtractBatchState {
-    pub(crate) fn new(total_archives: usize, skipped_non_archives: usize) -> Self {
+    pub(crate) fn new(archives: &[PathBuf], skipped_non_archives: usize) -> Self {
         Self {
-            total_archives,
+            total_archives: archives.len(),
             completed_archives: 0,
             failed_archives: 0,
             skipped_archives: 0,
             skipped_non_archives,
             dest_paths: Vec::new(),
+            archive_sizes: archives.iter().map(|path| archive_size(path)).collect(),
         }
+    }
+
+    /// Batch percentage while the current archive (the first one not
+    /// finished yet) is `percent` done. Each archive weighs as much as its
+    /// file size, so small archives do not skew the total.
+    pub(crate) fn batch_percent(&self, percent: u8) -> u8 {
+        let current = self.finished_archives();
+        let finished: u128 = self
+            .archive_sizes
+            .iter()
+            .take(current)
+            .map(|&size| u128::from(size))
+            .sum();
+        let current_size = self.archive_sizes.get(current).copied().unwrap_or(0);
+        let total: u128 = self
+            .archive_sizes
+            .iter()
+            .map(|&size| u128::from(size))
+            .sum();
+        let done = finished * 100 + u128::from(current_size) * u128::from(percent);
+        // At most 99 until the whole batch is done.
+        (done.checked_div(total).unwrap_or(u128::from(percent))).min(99) as u8
     }
 
     pub(crate) fn finished_archives(&self) -> usize {
@@ -173,7 +207,7 @@ impl FileOperationsState {
             }
             return ArchiveExtractPreparation::Ready(ArchiveExtractRequest {
                 token: 0,
-                batch: ArchiveExtractBatchState::new(archives.len(), skipped_non_archives),
+                batch: ArchiveExtractBatchState::new(&archives, skipped_non_archives),
                 archives,
                 password: None,
             });
@@ -188,11 +222,12 @@ impl FileOperationsState {
         if let Err(error) = crate::archive::plan_extract(&archive_path) {
             return ArchiveExtractPreparation::Rejected(error.to_string());
         }
+        let archives = vec![archive_path];
         ArchiveExtractPreparation::Ready(ArchiveExtractRequest {
             token: 0,
-            archives: vec![archive_path],
+            batch: ArchiveExtractBatchState::new(&archives, 0),
+            archives,
             password: None,
-            batch: ArchiveExtractBatchState::new(1, 0),
         })
     }
 
@@ -210,6 +245,7 @@ impl FileOperationsState {
         self.archive_extract_progress = Some(ArchiveExtractProgress {
             completed: request.batch.finished_archives(),
             total: Some(request.batch.total_archives),
+            percent: None,
         });
         if self.archive_extract_source_cwd.is_none() {
             self.archive_extract_source_cwd = Some(source_cwd);
@@ -232,10 +268,12 @@ impl FileOperationsState {
         &mut self,
         completed: usize,
         total: Option<usize>,
+        percent: Option<u8>,
     ) {
         if let Some(progress) = &mut self.archive_extract_progress {
             progress.completed = completed;
             progress.total = total;
+            progress.percent = percent;
         }
     }
 
@@ -354,6 +392,10 @@ impl FileOperationsState {
         self.archive_extract_progress
             .as_ref()
             .map(|progress| (progress.completed, progress.total))
+    }
+
+    pub fn archive_extract_percent(&self) -> Option<u8> {
+        self.archive_extract_progress.as_ref()?.percent
     }
 
     pub fn archive_password_is_open(&self) -> bool {
