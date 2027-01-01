@@ -179,10 +179,16 @@ impl App {
         let current_path = current.as_ref().map(|request| &request.path);
         let selected = self.file_browser.selected;
         let entries = &self.file_browser.entries;
+        let visible = self
+            .visible_entry_indices()
+            .into_iter()
+            .collect::<HashSet<_>>();
         // Look around the selection rather than only at the visible entries,
         // so the images just past the edge of the list are already prepared
         // when it scrolls to them. Nearest first, the entry above before the
-        // one below at the same distance.
+        // one below at the same distance. Visible entries get the full image
+        // detection as before; off-screen ones are only inspected when their
+        // name marks them as an image, so no file outside the view is read.
         let mut requests = Vec::with_capacity(preload_limit);
         for distance in 1..=super::STATIC_IMAGE_PRELOAD_SCAN_DISTANCE {
             let above = selected.checked_sub(distance);
@@ -195,6 +201,9 @@ impl App {
             for index in [above, below].into_iter().flatten() {
                 if let Some(request) = entries
                     .get(index)
+                    .filter(|entry| {
+                        visible.contains(&index) || super::static_image_name_matches(entry)
+                    })
                     .and_then(|entry| self.static_image_overlay_request_for_entry(entry))
                     .filter(|request| current_path != Some(&request.path))
                 {

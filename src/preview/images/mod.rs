@@ -7,7 +7,7 @@ mod image_rendering;
 
 pub(crate) use self::image_inspection::{
     StaticImageFormat, read_raster_dimensions, static_image_detail_label,
-    static_image_format_for_cached_path, static_image_format_for_path,
+    static_image_format_for_cached_path, static_image_format_for_path, static_image_name_matches,
 };
 pub(crate) use self::image_preparation::{
     ImagePrepareRequest, PreparedStaticImageAsset, STATIC_IMAGE_SOURCE_PASSTHROUGH_MAX_BYTES,

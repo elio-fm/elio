@@ -288,6 +288,8 @@ fn sixel_app_with_entries(root: &Path, names: &[String], selected: usize) -> App
         let path = root.join(name);
         if name.ends_with(".jpg") {
             write_test_raster_image(&path, ImageFormat::Jpeg, 64, 48);
+        } else if !name.contains('.') {
+            write_test_raster_image(&path, ImageFormat::Png, 64, 48);
         } else {
             fs::write(path, name).expect("failed to write temp file");
         }
@@ -414,6 +416,27 @@ fn sixel_preload_scan_stops_at_its_distance_limit() {
         pending_preload_names(&app),
         vec![format!("{STATIC_IMAGE_PRELOAD_SCAN_DISTANCE:03}.jpg")]
     );
+
+    fs::remove_dir_all(root).expect("failed to remove temp root");
+}
+
+#[test]
+fn sixel_preload_reads_the_content_of_visible_entries_only() {
+    let root = temp_root("sixel-preload-visible-content");
+    // 001 and 010 are PNGs without an extension, so only their content tells
+    // that they are images. 001 is visible, 010 is below the visible rows.
+    let names = (0..20)
+        .map(|index| {
+            if index == 1 || index == 10 {
+                format!("{index:03}")
+            } else {
+                format!("{index:03}.txt")
+            }
+        })
+        .collect::<Vec<_>>();
+    let app = sixel_app_with_entries(&root, &names, 0);
+
+    assert_eq!(pending_preload_names(&app), vec!["001".to_string()]);
 
     fs::remove_dir_all(root).expect("failed to remove temp root");
 }

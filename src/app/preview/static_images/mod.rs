@@ -7,7 +7,7 @@ use crate::{preview::images::read_raster_dimensions, terminal_images::read_png_d
 
 pub(crate) use crate::preview::images::{
     SixelDcsKey, StaticImageKey, image_target_height_px, image_target_width_px,
-    static_image_detail_label,
+    static_image_detail_label, static_image_name_matches,
 };
 pub(in crate::app::preview::static_images) use crate::preview::{
     DisplayedStaticImagePreview, StaticImagePreloadViewport,
