@@ -284,7 +284,7 @@ impl App {
         Ok(())
     }
     pub(crate) fn toggle_duplicate_preview(&mut self) {
-        if self.previews_disabled() {
+        if self.preview_disabled_by_layout() {
             self.status = "Preview pane disabled in config".to_string();
             return;
         }

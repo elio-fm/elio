@@ -22,3 +22,21 @@ fn preview_tab_width_rejects_non_integers() {
         assert!(Config::from_str(&format!("[preview]\ntab_width = {value}")).is_err());
     }
 }
+
+#[test]
+fn preview_preparation_while_hidden_is_enabled_by_default() {
+    for source in ["", "[preview]", "[preview]\nprepare_while_hidden = true"] {
+        assert!(
+            Config::from_str(source)
+                .unwrap()
+                .preview
+                .prepare_while_hidden
+        );
+    }
+    assert!(
+        !Config::from_str("[preview]\nprepare_while_hidden = false")
+            .unwrap()
+            .preview
+            .prepare_while_hidden
+    );
+}
