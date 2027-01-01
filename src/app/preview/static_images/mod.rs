@@ -19,6 +19,9 @@ pub(crate) use crate::preview::{
 
 const STATIC_IMAGE_PRELOAD_LIMIT: usize = 12;
 const STATIC_IMAGE_PRELOAD_LIMIT_SLOW_SIXEL: usize = 2;
+/// How many entries on each side of the selection to look through for images
+/// to preload, so a long run of other files doesn't make every move slow.
+const STATIC_IMAGE_PRELOAD_SCAN_DISTANCE: usize = 256;
 
 impl App {
     pub(crate) fn prepared_static_image_for_overlay(
