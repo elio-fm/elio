@@ -312,3 +312,15 @@ fn config_statusbar_metadata_rejects_invalid_values() {
         );
     }
 }
+
+#[test]
+fn config_can_hide_preview_on_startup() {
+    assert!(
+        Config::from_str("")
+            .expect("config should parse")
+            .ui
+            .show_preview
+    );
+    let config = Config::from_str("[ui]\nshow_preview = false").expect("config should parse");
+    assert!(!config.ui.show_preview);
+}

@@ -476,7 +476,7 @@ pub(crate) struct PreviewRuntime {
 impl PreviewRuntime {
     pub(crate) fn new() -> Self {
         Self {
-            visible: true,
+            visible: crate::config::ui().show_preview,
             fullscreen: false,
             exit_fullscreen_after_directory_load: false,
             state: PreviewState {
