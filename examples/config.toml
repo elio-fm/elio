@@ -15,6 +15,7 @@
 # show_preview = true  # false starts with the preview pane hidden (toggle with V)
 
 # [preview]
+# prepare_while_hidden = true  # false pauses new preview work until the pane is shown
 # tab_width = 4  # tab-stop width in columns for text/code previews (1–16, clamped)
 
 # Choose where new tabs start. Omit this setting to use the active directory.

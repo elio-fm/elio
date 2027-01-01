@@ -104,6 +104,9 @@ impl App {
     }
 
     pub(crate) fn prefetch_nearby_audio_previews(&mut self) {
+        if self.previews_disabled() {
+            return;
+        }
         let Some(current_entry) = self.selected_entry() else {
             return;
         };

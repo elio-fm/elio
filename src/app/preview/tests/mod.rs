@@ -356,3 +356,91 @@ fn cached_startup_video_without_ffmpeg_is_not_reused_after_image_support() {
 
     fs::remove_dir_all(root).expect("failed to remove temp root");
 }
+
+#[test]
+fn hidden_previews_can_pause_and_resume() {
+    const CHILD: &str = "ELIO_TEST_HIDDEN_PREVIEWS";
+    if std::env::var_os(CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                concat!(module_path!(), "::hidden_previews_can_pause_and_resume")
+                    .trim_start_matches("elio::"),
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let root = temp_path("hidden-previews");
+    let files = root.join("files");
+    fs::create_dir_all(&files).unwrap();
+    fs::write(files.join("a.txt"), "first").unwrap();
+    fs::write(files.join("b.txt"), "second").unwrap();
+    let config_path = root.join("config.toml");
+    fs::write(
+        &config_path,
+        "[ui]\nshow_preview = false\n[preview]\nprepare_while_hidden = false\n",
+    )
+    .unwrap();
+    crate::config::initialize(Some(&config_path)).unwrap();
+
+    let mut app = App::new_at(files).unwrap();
+    assert!(!app.preview_visible());
+    app.file_browser.selected = 1;
+    app.refresh_preview();
+    app.schedule_preview_prefetch();
+    assert!(app.pending_preview_prefetch_timer().is_none());
+    assert_eq!(app.scheduler_metrics().preview_jobs_submitted_high, 0);
+    assert_eq!(app.scheduler_metrics().preview_jobs_submitted_low, 0);
+
+    app.toggle_preview_pane();
+    assert!(app.preview_visible());
+    assert_eq!(app.scheduler_metrics().preview_jobs_submitted_high, 1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while app.preview.state.load_state.is_some() {
+        app.process_background_jobs();
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.toggle_preview_pane();
+    app.preview.state.prefetch_ready_at = Some(std::time::Instant::now());
+    app.process_preview_prefetch_timers();
+    assert_eq!(app.scheduler_metrics().preview_jobs_submitted_low, 0);
+    app.preview.state.content = PreviewContent::new(PreviewKind::Code, vec![Line::from("partial")])
+        .with_line_coverage(default_code_preview_line_limit(), None, true);
+    app.sync_current_preview_line_count();
+    assert!(app.preview.state.pending_line_counts.is_empty());
+
+    let hits = app.preview.state.metrics.cache_hits;
+    app.toggle_fullscreen_preview();
+    assert!(app.preview_fullscreen());
+    assert_eq!(app.preview.state.metrics.cache_hits, hits + 1);
+
+    app.exit_fullscreen_preview();
+    app.open_duplicate_finder();
+    assert!(app.preview_visible());
+    assert!(!app.duplicate_preview_visible());
+    assert!(app.previews_disabled());
+    app.toggle_duplicate_preview();
+    assert!(app.duplicate_preview_available());
+    assert!(!app.previews_disabled());
+    app.toggle_duplicate_preview();
+    assert!(app.preview_visible());
+    app.close_duplicate_finder();
+
+    app.toggle_preview_pane();
+    app.open_duplicate_finder();
+    app.toggle_duplicate_preview();
+    assert!(app.duplicate_preview_available());
+    assert!(!app.preview_visible());
+    drop(app);
+    fs::remove_dir_all(root).unwrap();
+}

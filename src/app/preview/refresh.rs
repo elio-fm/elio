@@ -16,7 +16,7 @@ impl App {
     }
 
     fn queue_current_directory_stats(&mut self) {
-        if self.preview.state.content.kind != PreviewKind::Directory {
+        if self.previews_disabled() || self.preview.state.content.kind != PreviewKind::Directory {
             self.clear_preview_directory_stats();
             return;
         }

@@ -57,7 +57,7 @@ impl DuplicateFinderSession {
             loading: true,
             partial: false,
             error: None,
-            preview_visible: true,
+            preview_visible: crate::config::ui().show_preview,
             preview_path: None,
             preview_pending: false,
         }
