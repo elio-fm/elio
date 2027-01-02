@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed image previews not appearing while scrolling past the bottom or top of the list until the selection stopped moving. The images around the selection are now prepared in advance, not only the visible ones. ([#461])
 - Fixed name sorting letting separators inside names decide the order before the letters, so `linux-cheat-sheet.pdf` now sorts before `Linux_parancsok.doc`. Names starting with punctuation, such as dotfiles, still sort first. ([#432])
 - Fixed a failed bulk rename overwriting files while restoring the original names, when the batch swapped names or renamed an item to another selected item's old name.
 - Fixed the directory filter (`/`) missing matches when accented letters differ in case, so `été` now matches `Été.txt`.
@@ -487,6 +488,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.1.0]: https://github.com/elio-fm/elio/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/elio-fm/elio/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/elio-fm/elio/releases/tag/v1.0.0
+[#461]: https://github.com/elio-fm/elio/issues/461
 [#442]: https://github.com/elio-fm/elio/issues/442
 [#440]: https://github.com/elio-fm/elio/issues/440
 [#438]: https://github.com/elio-fm/elio/issues/438

@@ -58,6 +58,15 @@ fn inspect_path_with_name(path: &Path, display_name: Option<&str>, kind: EntryKi
     sniff_license_file_type(path, &name, &ext, facts).unwrap_or(facts)
 }
 
+/// Classifies an entry by its name alone, without reading the file, so the
+/// content sniffing of [`inspect_path`] (extensionless files, license markers
+/// and so on) is skipped.
+pub(crate) fn inspect_entry_by_name(entry: &Entry) -> FileFacts {
+    let (_name_for_type, _name, _ext, facts) =
+        inspect_path_with_name_base(&entry.path, Some(&entry.name), entry.kind);
+    facts
+}
+
 fn inspect_path_with_name_fast(
     path: &Path,
     display_name: Option<&str>,

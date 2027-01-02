@@ -7,7 +7,7 @@ use crate::{preview::images::read_raster_dimensions, terminal_images::read_png_d
 
 pub(crate) use crate::preview::images::{
     SixelDcsKey, StaticImageKey, image_target_height_px, image_target_width_px,
-    static_image_detail_label,
+    static_image_detail_label, static_image_name_matches,
 };
 pub(in crate::app::preview::static_images) use crate::preview::{
     DisplayedStaticImagePreview, StaticImagePreloadViewport,
@@ -19,6 +19,9 @@ pub(crate) use crate::preview::{
 
 const STATIC_IMAGE_PRELOAD_LIMIT: usize = 12;
 const STATIC_IMAGE_PRELOAD_LIMIT_SLOW_SIXEL: usize = 2;
+/// How many entries on each side of the selection to look through for images
+/// to preload, so a long run of other files doesn't make every move slow.
+const STATIC_IMAGE_PRELOAD_SCAN_DISTANCE: usize = 256;
 
 impl App {
     pub(crate) fn prepared_static_image_for_overlay(

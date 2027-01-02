@@ -45,6 +45,15 @@ pub(crate) fn static_image_detail_label(entry: &Entry) -> Option<&'static str> {
     static_image_format_for_entry(entry).map(StaticImageFormat::detail_label)
 }
 
+/// Whether the entry's name alone marks it as a static image. Nothing is
+/// read from disk, so an extensionless image is not recognized here.
+pub(crate) fn static_image_name_matches(entry: &Entry) -> bool {
+    crate::file_classification::inspect_entry_by_name(entry)
+        .specific_type_label
+        .and_then(StaticImageFormat::from_label)
+        .is_some()
+}
+
 fn static_image_format_for_entry(entry: &Entry) -> Option<StaticImageFormat> {
     crate::file_classification::inspect_entry_cached(entry)
         .specific_type_label

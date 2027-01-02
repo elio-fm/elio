@@ -177,25 +177,44 @@ impl App {
             super::STATIC_IMAGE_PRELOAD_LIMIT
         };
         let current_path = current.as_ref().map(|request| &request.path);
-        let mut requests = self
+        let selected = self.file_browser.selected;
+        let entries = &self.file_browser.entries;
+        let visible = self
             .visible_entry_indices()
             .into_iter()
-            .filter(|&index| index != self.file_browser.selected)
-            .filter_map(|index| {
-                self.file_browser
-                    .entries
+            .collect::<HashSet<_>>();
+        // Look around the selection rather than only at the visible entries,
+        // so the images just past the edge of the list are already prepared
+        // when it scrolls to them. Nearest first, the entry above before the
+        // one below at the same distance. Visible entries get the full image
+        // detection as before; off-screen ones are only inspected when their
+        // name marks them as an image, so no file outside the view is read.
+        let mut requests = Vec::with_capacity(preload_limit);
+        for distance in 1..=super::STATIC_IMAGE_PRELOAD_SCAN_DISTANCE {
+            let above = selected.checked_sub(distance);
+            let below = selected
+                .checked_add(distance)
+                .filter(|&index| index < entries.len());
+            if above.is_none() && below.is_none() {
+                break;
+            }
+            for index in [above, below].into_iter().flatten() {
+                if let Some(request) = entries
                     .get(index)
+                    .filter(|entry| {
+                        visible.contains(&index) || super::static_image_name_matches(entry)
+                    })
                     .and_then(|entry| self.static_image_overlay_request_for_entry(entry))
-                    .map(|request| (index.abs_diff(self.file_browser.selected), request))
-            })
-            .filter(|(_, request)| current_path != Some(&request.path))
-            .collect::<Vec<_>>();
-        requests.sort_by_key(|(distance, _)| *distance);
+                    .filter(|request| current_path != Some(&request.path))
+                {
+                    requests.push(request);
+                    if requests.len() == preload_limit {
+                        return requests;
+                    }
+                }
+            }
+        }
         requests
-            .into_iter()
-            .map(|(_, request)| request)
-            .take(preload_limit)
-            .collect()
     }
 
     fn ensure_static_image_preload(
